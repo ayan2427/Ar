@@ -38,12 +38,6 @@
     font-weight: 800; font-size: 13px; line-height: 20px; text-align: center;
     display: none; pointer-events: none; will-change: transform;
   }
-  #lineSvg {
-    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
-  }
-  #measureLine {
-    stroke: #ffc800; stroke-width: 4; stroke-linecap: round; display: none;
-  }
   #hint {
     position: absolute; top: 14px; left: 14px; right: 14px; padding: 10px 14px; border-radius: 12px;
     background: rgba(23,20,10,.8); text-align: center;
@@ -75,7 +69,6 @@
 </div>
 
 <div id="ar">
-  <svg id="lineSvg"><line id="measureLine" /></svg>
   <div id="ring" class="off"></div>
   <div class="dot" id="dotA">A</div>
   <div class="dot" id="dotB">B</div>
@@ -94,7 +87,6 @@
   const ar = $('ar'), ring = $('ring'), hint = $('hint'), result = $('result');
   const status = $('status'), startBtn = $('start'), placeBtn = $('place');
   const dots = [$('dotA'), $('dotB')];
-  const measureLine = $('measureLine');
   const link = ' <a href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>.';
 
   let session = null, gl = null, refSpace = null;
@@ -317,7 +309,7 @@
     }
 
     const P = view.projectionMatrix, V = view.transform.inverse.matrix;
-    const projectedPts = dots.map((dot, i) => {
+    dots.forEach((dot, i) => {
       const projected = pts[i] ? screen(pts[i].pos, P, V) : null;
       if (projected) {
         dot.style.display = 'block';
@@ -325,17 +317,7 @@
       } else {
         dot.style.display = 'none';
       }
-      return projected;
     });
-    if (projectedPts[0] && projectedPts[1]) {
-      measureLine.setAttribute('x1', projectedPts[0][0]);
-      measureLine.setAttribute('y1', projectedPts[0][1]);
-      measureLine.setAttribute('x2', projectedPts[1][0]);
-      measureLine.setAttribute('y2', projectedPts[1][1]);
-      measureLine.style.display = 'block';
-    } else {
-      measureLine.style.display = 'none';
-    }
 
     if (pts.length === 2) {
       show(dist(pts[0].pos, pts[1].pos));
@@ -403,7 +385,6 @@
     shown = '';
     result.style.display = 'none';
     dots.forEach(dot => { dot.style.display = 'none'; });
-    measureLine.style.display = 'none';
     placeBtn.classList.toggle('unavailable', !hasHit);
     placeBtn.setAttribute('aria-disabled', String(!hasHit));
     updateHint();
