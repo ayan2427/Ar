@@ -92,7 +92,7 @@
   let session = null, gl = null, refSpace = null;
   let hitSources = [];
   let pts = [];
-  let rawHit = null, reticleHit = null, hasHit = false, pendingPos = null;
+  let rawHit = null, rawHitSource = null, reticleHit = null, hasHit = false, pendingPos = null;
   let depthAvailable = false, hitCapabilities = [];
 
   async function check() {
@@ -144,6 +144,7 @@
       hitSources = [];
       hitCapabilities = [];
       rawHit = null;
+      rawHitSource = null;
       reticleHit = null;
       hasHit = false;
       pendingPos = null;
@@ -179,12 +180,12 @@
         if (!hitPose) continue;
         const p = hitPose.transform.position;
         const distance2 = (p.x-camera.x)**2 + (p.y-camera.y)**2 + (p.z-camera.z)**2;
-        candidates.push({ pos: [p.x, p.y, p.z], distance2 });
+        candidates.push({ pos: [p.x, p.y, p.z], distance2, source: entry.type });
       }
     }
 
     candidates.sort((a, b) => a.distance2 - b.distance2);
-    return candidates.length ? candidates[0].pos : null;
+    return candidates.length ? candidates[0] : null;
   }
 
   function depthPoint(frame, view) {
@@ -226,26 +227,57 @@
     const view = viewerPose.views[0];
 
     const fromDepth = depthPoint(frame, view);
+    const fromHit = hitTestPoint(frame, viewerPose);
     if (fromDepth && !depthAvailable) {
       depthAvailable = true;
       updateHint();
     }
 
-    rawHit = fromDepth || hitTestPoint(frame, viewerPose);
+    // Prefer ARCore's stable tracked geometry when depth and hit testing agree.
+    // Use depth only for a foreground object that is clearly in front of the hit.
+    let selected = null;
+    if (fromHit && fromDepth) {
+      const camera = viewerPose.transform.position;
+      const depthDistance = Math.hypot(
+        fromDepth[0] - camera.x,
+        fromDepth[1] - camera.y,
+        fromDepth[2] - camera.z
+      );
+      selected = depthDistance + .08 < Math.sqrt(fromHit.distance2)
+        ? { pos: fromDepth, source: 'depth' }
+        : { pos: fromHit.pos, source: 'hit-' + fromHit.source };
+    } else if (fromHit) {
+      selected = { pos: fromHit.pos, source: 'hit-' + fromHit.source };
+    } else if (fromDepth) {
+      selected = { pos: fromDepth, source: 'depth' };
+    }
+
+    rawHit = selected ? selected.pos : null;
+    const nextSource = selected ? selected.source : null;
     const now = rawHit !== null;
     if (now) {
-      reticleHit = reticleHit && hasHit
-        ? reticleHit.map((value, i) => value * .65 + rawHit[i] * .35)
-        : rawHit.slice();
+      const jump = reticleHit ? Math.hypot(
+        rawHit[0] - reticleHit[0],
+        rawHit[1] - reticleHit[1],
+        rawHit[2] - reticleHit[2]
+      ) : Infinity;
+      const resetSmoothing = !reticleHit || rawHitSource !== nextSource || jump > .15;
+      reticleHit = resetSmoothing
+        ? rawHit.slice()
+        : reticleHit.map((value, i) => value * .55 + rawHit[i] * .45);
     } else {
       reticleHit = null;
     }
+    const sourceChanged = rawHitSource !== nextSource;
+    rawHitSource = nextSource;
 
     if (now !== hasHit) {
       hasHit = now;
       ring.className = now ? '' : 'off';
       placeBtn.classList.toggle('unavailable', !now || pts.length >= 2);
       placeBtn.setAttribute('aria-disabled', String(!now || pts.length >= 2));
+      updateHint();
+    } else if (sourceChanged) {
       updateHint();
     }
 
@@ -287,8 +319,14 @@
       }
     });
 
-    if (pts.length === 2) show(dist(pts[0].pos, pts[1].pos));
-    else if (pts.length === 1 && reticleHit) show(dist(pts[0].pos, reticleHit));
+    if (pts.length === 2) {
+      show(dist(pts[0].pos, pts[1].pos));
+    } else if (pts.length === 1 && reticleHit) {
+      show(dist(pts[0].pos, reticleHit));
+    } else if (pts.length === 1) {
+      shown = '';
+      result.style.display = 'none';
+    }
   }
 
   // Use a differently named callback so the XRFrame parameter cannot shadow it.
@@ -328,9 +366,13 @@
         ? 'No depth at the ring. Move slowly and improve the lighting'
         : 'Scan slowly. This device currently detects ' + (hitCapabilities.join(' and ') || 'large surfaces') + ' only';
     } else if (pts.length === 0) {
-      hint.textContent = 'Target found' + (depthAvailable ? ' with depth' : '') + '. Place point A';
+      hint.textContent = rawHitSource === 'depth'
+        ? 'Depth target found. Hold still, then place point A (approximate)'
+        : 'Stable surface found. Hold still, then place point A';
     } else {
-      hint.textContent = 'Target found. Place point B';
+      hint.textContent = rawHitSource === 'depth'
+        ? 'Depth target found. Hold still, then place point B (approximate)'
+        : 'Stable surface found. Hold still, then place point B';
     }
   }
 
@@ -357,7 +399,8 @@
         : 'This phone cannot detect that target. Try a large, static, textured surface');
       return;
     }
-    pendingPos = rawHit.slice();
+    // Save the same stabilized point shown by the live measurement.
+    pendingPos = (reticleHit || rawHit).slice();
   });
   $('reset').addEventListener('click', reset);
   $('exit').addEventListener('click', () => session && session.end());
