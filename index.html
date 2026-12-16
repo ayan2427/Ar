@@ -20,17 +20,20 @@
     display: flex; align-items: center; justify-content: center;
     padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom);
   }
-  #intro { max-width: 420px; width: 100%; }
+  #intro { max-width: 420px; width: 100%; padding: 20px 0; }
   h1 { font-size: 2.4rem; line-height: 1; margin: 0 0 12px; letter-spacing: -0.02em; }
-  p { font-size: 1.05rem; line-height: 1.45; margin: 0 0 14px; }
-  ol { padding-left: 1.2em; margin: 0 0 22px; line-height: 1.5; }
-  button {
+  h2 { font-size: 1.05rem; margin: 18px 0 6px; }
+  p { font-size: 1.02rem; line-height: 1.45; margin: 0 0 12px; }
+  ol, ul { padding-left: 1.2em; margin: 0 0 16px; line-height: 1.5; }
+  button, .btn {
     font: inherit; font-weight: 700; border: 0; border-radius: 12px;
-    padding: 14px 20px; cursor: pointer;
+    padding: 14px 20px; cursor: pointer; display: block; text-align: center; text-decoration: none;
   }
   #start { background: var(--ink); color: var(--tape); width: 100%; font-size: 1.15rem; }
   #start:disabled { opacity: .45; }
+  .install { background: var(--paper); color: var(--ink); width: 100%; border: 2px solid var(--ink); }
   #status { margin-top: 14px; font-size: .95rem; min-height: 2.6em; }
+  #status a { color: var(--ink); font-weight: 700; }
 
   #ar { display: none; position: fixed; inset: 0; color: var(--paper); touch-action: none; }
   #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -42,16 +45,26 @@
   #readout {
     position: absolute; top: calc(env(safe-area-inset-top) + 74px); left: 50%;
     transform: translateX(-50%); background: var(--tape); color: var(--ink);
-    padding: 6px 18px; border-radius: 12px; font-weight: 800; font-size: 2rem;
-    font-variant-numeric: tabular-nums; display: none;
+    padding: 6px 18px; border-radius: 12px; text-align: center; display: none;
+    font-variant-numeric: tabular-nums;
   }
+  #readout b { display: block; font-size: 2rem; font-weight: 800; line-height: 1.1; }
+  #readout small { font-size: .85rem; font-weight: 600; }
+  #cal {
+    position: absolute; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 84px);
+    background: var(--panel); border-radius: 12px; padding: 10px; display: none;
+  }
+  #cal p { margin: 0 0 8px; font-size: .9rem; text-align: center; }
+  #cal .row { display: flex; gap: 8px; }
+  #cal button { flex: 1; padding: 10px 6px; font-size: .9rem; background: var(--paper); color: var(--ink); }
   #bar {
     position: absolute; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 18px);
     display: flex; gap: 10px;
   }
   #bar button { flex: 1; background: var(--panel); color: var(--paper); font-size: 1rem; }
   #bar #place { background: var(--tape); color: var(--ink); flex: 2; font-size: 1.1rem; }
-  #bar button:focus-visible, #start:focus-visible { outline: 3px solid var(--paper); outline-offset: 2px; }
+  button:focus-visible, .btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  #ar button:focus-visible { outline-color: var(--paper); }
 </style>
 </head>
 <body>
@@ -59,19 +72,44 @@
 <div id="intro">
   <h1>AR tape measure</h1>
   <p>Measure the straight-line distance between two points in centimetres, using your phone’s camera.</p>
+
+  <h2>Before you start (Android only)</h2>
+  <ul>
+    <li>Use <b>Google Chrome</b>.</li>
+    <li>Install <b>Google Play Services for AR</b> from Google. It’s free and needed once.</li>
+  </ul>
+  <a class="btn install" href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>
+
+  <h2>How to measure</h2>
   <ol>
     <li>Tap <b>Start measuring</b> and allow camera access.</li>
-    <li>Move the phone slowly until a yellow ring sits on a surface.</li>
+    <li>Move the phone slowly until the ring turns green on a surface.</li>
     <li>Tap <b>Place point</b> for A, then again for B.</li>
   </ol>
   <button id="start" disabled>Start measuring</button>
   <div id="status">Checking AR support…</div>
+
+  <h2>For the best accuracy</h2>
+  <ul>
+    <li>Scan the surface for a few seconds before you place points.</li>
+    <li>Stay within 2 m of the points and use good light.</li>
+    <li>Avoid plain white walls, glass and shiny surfaces.</li>
+    <li>Calibrate once with a bank card or an A4 sheet (shown after your first measurement).</li>
+  </ul>
 </div>
 
 <div id="ar">
   <canvas id="overlay"></canvas>
   <div id="hint">Move your phone slowly to find a surface</div>
-  <div id="readout">0.0 cm</div>
+  <div id="readout"><b>0.0 cm</b><small>0 mm</small></div>
+  <div id="cal">
+    <p>Measured a known object? Tap it to correct the scale.</p>
+    <div class="row">
+      <button data-cm="8.56">Bank card<br>8.56 cm</button>
+      <button data-cm="29.7">A4 sheet<br>29.7 cm</button>
+      <button data-cm="0">Reset<br>scale</button>
+    </div>
+  </div>
   <div id="bar">
     <button id="undo">Undo</button>
     <button id="place">Place point</button>
@@ -82,36 +120,33 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
+  const PLAY = 'https://play.google.com/store/apps/details?id=com.google.ar.core';
   const intro = $('intro'), ar = $('ar'), startBtn = $('start'), statusEl = $('status');
-  const hint = $('hint'), readout = $('readout');
+  const hint = $('hint'), readout = $('readout'), calBox = $('cal');
   const cv = $('overlay'), ctx = cv.getContext('2d');
+  const installLink = ' <a href="' + PLAY + '" target="_blank" rel="noopener">Install Google Play Services for AR</a>.';
 
   let session = null, gl = null, refSpace = null, hitSource = null;
-  let points = [];          // placed points: [x, y, z] in metres
-  let reticle = null;       // latest hit position [x, y, z] or null
-  let lastView = null;      // { proj, view } of the latest frame
+  let points = [];            // { pos:[x,y,z], anchor }
+  let samples = [];           // recent hit positions, used for averaging
+  let reticle = null, stable = false, camDist = 0;
+  let pending = false, lastView = null, lastHint = '';
+  let factor = 1;             // calibration scale
+  try { const f = parseFloat(localStorage.getItem('arm_factor')); if (f > 0.5 && f < 2) factor = f; } catch (e) {}
+
+  const SAMPLE_N = 15, MIN_SAMPLES = 8, STABLE_M = 0.01, FAR_M = 2.0;
 
   // ---- support check -------------------------------------------------------
   async function checkSupport() {
-    if (!window.isSecureContext) {
-      statusEl.textContent = 'This page must be opened over HTTPS.';
-      return;
-    }
+    if (!window.isSecureContext) { statusEl.textContent = 'This page must be opened over HTTPS.'; return; }
     if (!navigator.xr) {
-      statusEl.textContent = 'WebXR isn’t available in this browser. Use Chrome on an ARCore-supported Android phone.';
-      return;
+      statusEl.innerHTML = 'WebXR isn’t available here. Use Chrome on an Android phone.' + installLink; return;
     }
     try {
       const ok = await navigator.xr.isSessionSupported('immersive-ar');
-      if (ok) {
-        statusEl.textContent = 'Ready. Your phone supports AR measuring.';
-        startBtn.disabled = false;
-      } else {
-        statusEl.textContent = 'AR isn’t supported here. Try Chrome on an ARCore-supported Android phone, and make sure Google Play Services for AR is installed.';
-      }
-    } catch (e) {
-      statusEl.textContent = 'Could not check AR support: ' + e.message;
-    }
+      if (ok) { statusEl.textContent = 'Ready. Your phone supports AR measuring.'; startBtn.disabled = false; }
+      else statusEl.innerHTML = 'AR isn’t available. Install or update the service below, then reload this page.' + installLink;
+    } catch (e) { statusEl.textContent = 'Could not check AR support: ' + e.message; }
   }
 
   // ---- session -------------------------------------------------------------
@@ -122,77 +157,104 @@
       gl = canvas.getContext('webgl', { xrCompatible: true, alpha: true });
       session = await navigator.xr.requestSession('immersive-ar', {
         requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay'],
+        optionalFeatures: ['dom-overlay', 'anchors'],
         domOverlay: { root: ar }
       });
       session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
       refSpace = await session.requestReferenceSpace('local');
       const viewer = await session.requestReferenceSpace('viewer');
-      hitSource = await session.requestHitTestSource({ space: viewer });
+      try { hitSource = await session.requestHitTestSource({ space: viewer, entityTypes: ['plane'] }); }
+      catch (e) { hitSource = await session.requestHitTestSource({ space: viewer }); }
       session.addEventListener('end', onEnd);
-      session.addEventListener('select', () => placePoint());
-      points = []; reticle = null; readout.style.display = 'none';
-      resize();
+      session.addEventListener('select', () => { pending = true; });
+      points = []; samples = []; reticle = null; pending = false;
+      updateUI(); resize();
       session.requestAnimationFrame(onFrame);
     } catch (e) {
       ar.style.display = 'none';
-      statusEl.textContent = 'Couldn’t start AR: ' + e.message;
+      statusEl.innerHTML = 'Couldn’t start AR: ' + e.message + '.' + installLink;
     }
   }
-
   function onEnd() {
     session = null; hitSource = null; ar.style.display = 'none';
     statusEl.textContent = 'Session ended. Tap Start measuring to try again.';
   }
 
-  // ---- math helpers (column-major 4x4) ------------------------------------
+  // ---- math ----------------------------------------------------------------
   function project(p, proj, view) {
     const x = p[0], y = p[1], z = p[2];
-    const v = [
-      view[0]*x + view[4]*y + view[8]*z  + view[12],
-      view[1]*x + view[5]*y + view[9]*z  + view[13],
-      view[2]*x + view[6]*y + view[10]*z + view[14],
-      1
-    ];
-    const c = [
-      proj[0]*v[0] + proj[4]*v[1] + proj[8]*v[2]  + proj[12]*v[3],
-      proj[1]*v[0] + proj[5]*v[1] + proj[9]*v[2]  + proj[13]*v[3],
-      proj[2]*v[0] + proj[6]*v[1] + proj[10]*v[2] + proj[14]*v[3],
-      proj[3]*v[0] + proj[7]*v[1] + proj[11]*v[2] + proj[15]*v[3]
-    ];
-    if (c[3] <= 0) return null; // behind the camera
-    return {
-      x: (c[0] / c[3] * 0.5 + 0.5) * window.innerWidth,
-      y: (1 - (c[1] / c[3] * 0.5 + 0.5)) * window.innerHeight
-    };
+    const vx = view[0]*x + view[4]*y + view[8]*z  + view[12];
+    const vy = view[1]*x + view[5]*y + view[9]*z  + view[13];
+    const vz = view[2]*x + view[6]*y + view[10]*z + view[14];
+    const cx = proj[0]*vx + proj[4]*vy + proj[8]*vz  + proj[12];
+    const cy = proj[1]*vx + proj[5]*vy + proj[9]*vz  + proj[13];
+    const cw = proj[3]*vx + proj[7]*vy + proj[11]*vz + proj[15];
+    if (cw <= 0) return null;
+    return { x: (cx / cw * 0.5 + 0.5) * window.innerWidth, y: (1 - (cy / cw * 0.5 + 0.5)) * window.innerHeight };
   }
-  const distCm = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]) * 100;
+  const d3 = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+  const rawCm = (a, b) => d3(a, b) * 100;
+  const shownCm = (a, b) => rawCm(a, b) * factor;
+  const median = arr => { const s = arr.slice().sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+  // Average the recent hits, ignore outliers, and judge how steady the phone is.
+  function smooth() {
+    const n = samples.length;
+    if (!n) { reticle = null; stable = false; return; }
+    const med = [0, 1, 2].map(i => median(samples.map(s => s[i])));
+    const devs = samples.map(s => d3(s, med)).sort((a, b) => a - b);
+    const keep = samples.filter(s => d3(s, med) <= STABLE_M * 1.5);
+    const use = keep.length ? keep : samples;
+    reticle = [0, 1, 2].map(i => use.reduce((t, s) => t + s[i], 0) / use.length);
+    stable = n >= MIN_SAMPLES && devs[Math.floor(n * 0.8)] < STABLE_M;
+  }
 
   // ---- actions -------------------------------------------------------------
-  function placePoint() {
-    if (!reticle) return;
+  function placePoint(frame) {
     if (points.length >= 2) points = [];
-    points.push(reticle.slice());
+    const pt = { pos: reticle.slice(), anchor: null };
+    points.push(pt);
+    // Anchors keep the point fixed in the real world even if tracking shifts.
+    if (frame && typeof frame.createAnchor === 'function') {
+      frame.createAnchor(new XRRigidTransform({ x: pt.pos[0], y: pt.pos[1], z: pt.pos[2] }), refSpace)
+        .then(a => { pt.anchor = a; }).catch(() => {});
+    }
     updateUI();
   }
   function updateUI() {
-    if (points.length === 0) hint.textContent = reticle ? 'Tap Place point to set A' : 'Move your phone slowly to find a surface';
-    else if (points.length === 1) hint.textContent = 'Now aim at B and tap Place point';
-    else hint.textContent = 'Done. Tap Place point to start a new measurement';
     if (points.length === 2) {
+      const cm = shownCm(points[0].pos, points[1].pos);
       readout.style.display = 'block';
-      readout.textContent = distCm(points[0], points[1]).toFixed(1) + ' cm';
-    } else readout.style.display = 'none';
+      readout.innerHTML = '<b>' + cm.toFixed(1) + ' cm</b><small>' + Math.round(cm * 10) + ' mm' +
+        (factor !== 1 ? ' · calibrated' : '') + '</small>';
+      calBox.style.display = 'block';
+    } else { readout.style.display = 'none'; calBox.style.display = 'none'; }
+  }
+  function setHint(t) { if (t !== lastHint) { hint.textContent = t; lastHint = t; } }
+  function currentHint() {
+    if (points.length === 2) return 'Done. Tap Place point to start a new measurement';
+    if (!reticle) return 'Move your phone slowly to find a surface';
+    if (!stable) return 'Hold steady…';
+    if (camDist > FAR_M) return 'Move closer (under 2 m) for better accuracy';
+    return points.length === 0 ? 'Tap Place point to set A' : 'Now aim at B and tap Place point';
   }
 
-  // Keep taps on buttons from also counting as a “select” in the scene
-  ['undo', 'place', 'exit'].forEach(id => {
-    $(id).addEventListener('beforexrselect', e => e.preventDefault());
-  });
-  $('place').addEventListener('click', placePoint);
+  ['undo', 'place', 'exit'].forEach(id => $(id).addEventListener('beforexrselect', e => e.preventDefault()));
+  calBox.addEventListener('beforexrselect', e => e.preventDefault());
+  $('place').addEventListener('click', () => { pending = true; });
   $('undo').addEventListener('click', () => { points.pop(); updateUI(); });
   $('exit').addEventListener('click', () => session && session.end());
   startBtn.addEventListener('click', start);
+  calBox.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const known = parseFloat(b.dataset.cm);
+    if (!known) factor = 1;
+    else if (points.length === 2) {
+      const r = rawCm(points[0].pos, points[1].pos);
+      if (r > 1) factor = Math.min(2, Math.max(0.5, known / r));
+    }
+    try { localStorage.setItem('arm_factor', String(factor)); } catch (e) {}
+    updateUI();
+  }));
 
   // ---- render loop ---------------------------------------------------------
   function resize() {
@@ -206,7 +268,6 @@
     if (!session) return;
     session.requestAnimationFrame(onFrame);
 
-    // clear the XR layer so the camera feed shows through
     const layer = session.renderState.baseLayer;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     gl.clearColor(0, 0, 0, 0);
@@ -216,16 +277,32 @@
     if (!pose || !pose.views.length) return;
     const v = pose.views[0];
     lastView = { proj: v.projectionMatrix, view: v.transform.inverse.matrix };
+    const cp = pose.transform.position;
 
-    reticle = null;
-    if (hitSource) {
-      const hits = frame.getHitTestResults(hitSource);
-      if (hits.length) {
-        const p = hits[0].getPose(refSpace).transform.position;
-        reticle = [p.x, p.y, p.z];
+    // collect hit samples
+    const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
+    if (hits.length) {
+      const p = hits[0].getPose(refSpace).transform.position;
+      samples.push([p.x, p.y, p.z]);
+      if (samples.length > SAMPLE_N) samples.shift();
+    } else samples = [];
+    smooth();
+    camDist = reticle ? d3(reticle, [cp.x, cp.y, cp.z]) : 0;
+
+    // follow anchors so placed points stay glued to the real world
+    for (const pt of points) {
+      if (pt.anchor && frame.trackedAnchors && frame.trackedAnchors.has(pt.anchor)) {
+        const ap = frame.getPose(pt.anchor.anchorSpace, refSpace);
+        if (ap) { const q = ap.transform.position; pt.pos = [q.x, q.y, q.z]; }
       }
     }
-    if (points.length === 0) updateUI();
+    if (points.length === 2) updateUI();
+
+    if (pending) {
+      pending = false;
+      if (reticle && stable) placePoint(frame);
+      else setHint(reticle ? 'Hold steady, then tap again' : 'No surface found yet');
+    } else setHint(currentHint());
     draw();
   }
 
@@ -233,18 +310,17 @@
     const w = window.innerWidth, h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
     const { proj, view } = lastView;
-    const P = points.map(p => project(p, proj, view));
-    const tape = '#ffc800';
+    const tape = '#ffc800', green = '#3ddc84';
+    const P = points.map(p => project(p.pos, proj, view));
 
-    // line A→B (or A→reticle while aiming)
-    const live = points.length === 1 && reticle ? project(reticle, proj, view) : null;
-    const end = P.length === 2 ? P[1] : live;
-    if (P[0] && end) {
-      ctx.strokeStyle = tape; ctx.lineWidth = 4; ctx.setLineDash([]);
-      ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y); ctx.lineTo(end.x, end.y); ctx.stroke();
-      const b = points.length === 2 ? points[1] : reticle;
-      const mid = { x: (P[0].x + end.x) / 2, y: (P[0].y + end.y) / 2 };
-      const label = distCm(points[0], b).toFixed(1) + ' cm';
+    const liveB = points.length === 1 && reticle ? reticle : null;
+    const endPt = points.length === 2 ? points[1].pos : liveB;
+    const endScr = points.length === 2 ? P[1] : (liveB ? project(liveB, proj, view) : null);
+    if (P[0] && endScr && endPt) {
+      ctx.strokeStyle = tape; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y); ctx.lineTo(endScr.x, endScr.y); ctx.stroke();
+      const mid = { x: (P[0].x + endScr.x) / 2, y: (P[0].y + endScr.y) / 2 };
+      const label = shownCm(points[0].pos, endPt).toFixed(1) + ' cm';
       ctx.font = '700 18px system-ui, sans-serif';
       const tw = ctx.measureText(label).width + 20;
       ctx.fillStyle = tape;
@@ -253,7 +329,6 @@
       ctx.fillText(label, mid.x, mid.y - 20);
     }
 
-    // placed points
     P.forEach((p, i) => {
       if (!p) return;
       ctx.fillStyle = '#17140a'; ctx.beginPath(); ctx.arc(p.x, p.y, 11, 0, 7); ctx.fill();
@@ -263,15 +338,15 @@
       ctx.fillText(i ? 'B' : 'A', p.x + 16, p.y - 12);
     });
 
-    // reticle ring
     if (reticle && points.length < 2) {
       const r = project(reticle, proj, view);
       if (r) {
-        ctx.strokeStyle = '#fffaf0'; ctx.lineWidth = 5;
+        const col = stable ? green : tape;
+        ctx.strokeStyle = '#17140a'; ctx.lineWidth = 6;
         ctx.beginPath(); ctx.arc(r.x, r.y, 22, 0, 7); ctx.stroke();
-        ctx.strokeStyle = tape; ctx.lineWidth = 3;
+        ctx.strokeStyle = col; ctx.lineWidth = 3.5;
         ctx.beginPath(); ctx.arc(r.x, r.y, 22, 0, 7); ctx.stroke();
-        ctx.fillStyle = tape; ctx.beginPath(); ctx.arc(r.x, r.y, 3, 0, 7); ctx.fill();
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(r.x, r.y, 3, 0, 7); ctx.fill();
       }
     }
   }
