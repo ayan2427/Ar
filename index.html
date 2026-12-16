@@ -50,21 +50,18 @@
   #bar { position: absolute; left: 14px; right: 14px; bottom: 20px; display: flex; gap: 10px; }
   #bar button { flex: 1; background: rgba(23,20,10,.8); color: #fffaf0; }
   #bar #place { flex: 2; background: #ffc800; color: #17140a; font-size: 1.1rem; }
+  #bar #place.unavailable { opacity: .5; }
 </style>
 </head>
 <body>
 
 <div id="intro">
   <h1>AR tape measure</h1>
-<<<<<<< HEAD
-  <p>Measure the distance between two points in cm on surfaces or textured objects. Android and Chrome only.</p>
-=======
-  <p>Measure the distance between two points in cm. Android and Chrome only.</p>
->>>>>>> 4d3470a897336c23a7ac960e0aaeb83ca853d030
+  <p>Measure between two detected points. Small or irregular objects require a phone and browser with WebXR depth sensing.</p>
   <a class="btn install" href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>
   <ol>
-    <li>Tap <b>Start measuring</b>.</li>
-    <li>Aim the ring at point A and tap <b>Place point</b>.</li>
+    <li>Tap <b>Start measuring</b> and scan the target slowly.</li>
+    <li>Aim the centre ring at point A and tap <b>Place point</b>.</li>
     <li>Aim at point B and tap <b>Place point</b>.</li>
   </ol>
   <button id="start" disabled>Start measuring</button>
@@ -75,15 +72,11 @@
   <div id="ring" class="off"></div>
   <div class="dot" id="dotA">A</div>
   <div class="dot" id="dotB">B</div>
-<<<<<<< HEAD
-  <div id="hint">Move your phone slowly to find a surface or textured object</div>
-=======
   <div id="hint">Move your phone slowly to find a surface</div>
->>>>>>> 4d3470a897336c23a7ac960e0aaeb83ca853d030
   <div id="result">0.0 cm</div>
   <div id="bar">
     <button id="reset">Reset</button>
-    <button id="place">Place point</button>
+    <button id="place" class="unavailable" aria-disabled="true">Place point</button>
     <button id="exit">Exit</button>
   </div>
 </div>
@@ -92,131 +85,214 @@
 (() => {
   const $ = id => document.getElementById(id);
   const ar = $('ar'), ring = $('ring'), hint = $('hint'), result = $('result');
-  const status = $('status'), startBtn = $('start');
+  const status = $('status'), startBtn = $('start'), placeBtn = $('place');
   const dots = [$('dotA'), $('dotB')];
   const link = ' <a href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>.';
 
-<<<<<<< HEAD
-  let session = null, gl = null, refSpace = null, hitSources = [];
-=======
-  let session = null, gl = null, refSpace = null, hitSource = null;
->>>>>>> 4d3470a897336c23a7ac960e0aaeb83ca853d030
-  let pts = [];              // placed points: { pos:[x,y,z], anchor }
-  let last = null, hasHit = false, pending = false;
+  let session = null, gl = null, refSpace = null;
+  let hitSources = [];
+  let pts = [];
+  let rawHit = null, reticleHit = null, hasHit = false, pendingPos = null;
+  let depthAvailable = false, hitCapabilities = [];
 
   async function check() {
     if (!window.isSecureContext) { status.textContent = 'Open this page over HTTPS.'; return; }
     if (!navigator.xr) { status.innerHTML = 'WebXR isn’t available. Use Chrome on Android.' + link; return; }
     try {
       if (await navigator.xr.isSessionSupported('immersive-ar')) {
-        status.textContent = 'Ready.'; startBtn.disabled = false;
-      } else status.innerHTML = 'AR isn’t available on this phone or browser.' + link;
-    } catch (e) { status.textContent = 'Error: ' + e.message; }
+        status.textContent = 'Ready.';
+        startBtn.disabled = false;
+      } else {
+        status.innerHTML = 'AR isn’t available on this phone or browser.' + link;
+      }
+    } catch (e) {
+      status.textContent = 'Error: ' + e.message;
+    }
+  }
+
+  async function addHitSource(viewer, type) {
+    try {
+      const source = await session.requestHitTestSource({ space: viewer, entityTypes: [type] });
+      hitSources.push({ source, type });
+      hitCapabilities.push(type);
+    } catch (e) {
+      console.warn(type + ' hit testing is unavailable:', e);
+    }
   }
 
   async function start() {
     try {
       ar.style.display = 'block';
       gl = document.createElement('canvas').getContext('webgl', { xrCompatible: true });
+      if (!gl) throw new Error('WebGL is unavailable');
+
       session = await navigator.xr.requestSession('immersive-ar', {
         requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay', 'anchors'],
-        domOverlay: { root: ar }
+        optionalFeatures: ['dom-overlay', 'anchors', 'depth-sensing'],
+        domOverlay: { root: ar },
+        depthSensing: {
+          usagePreference: ['cpu-optimized'],
+          dataFormatPreference: ['float32', 'unsigned-short', 'luminance-alpha']
+        }
       });
       session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
       refSpace = await session.requestReferenceSpace('local');
       const viewer = await session.requestReferenceSpace('viewer');
-<<<<<<< HEAD
-      try {
-        hitSources.push(await session.requestHitTestSource({ space: viewer, entityTypes: ['point'] }));
-      } catch (e) {}
-      try {
-        hitSources.push(await session.requestHitTestSource({ space: viewer, entityTypes: ['plane'] }));
-      } catch (e) {}
+
+      hitSources = [];
+      hitCapabilities = [];
+      rawHit = null;
+      reticleHit = null;
+      hasHit = false;
+      pendingPos = null;
+      depthAvailable = false;
+      await Promise.all([addHitSource(viewer, 'point'), addHitSource(viewer, 'plane')]);
       if (!hitSources.length) {
-        hitSources.push(await session.requestHitTestSource({ space: viewer }));
+        const source = await session.requestHitTestSource({ space: viewer });
+        hitSources.push({ source, type: 'surface' });
+        hitCapabilities.push('surface');
       }
-=======
-      try { hitSource = await session.requestHitTestSource({ space: viewer, entityTypes: ['plane', 'point'] }); }
-      catch (e) { hitSource = await session.requestHitTestSource({ space: viewer }); }
->>>>>>> 4d3470a897336c23a7ac960e0aaeb83ca853d030
+
       session.addEventListener('end', () => {
-        session = null; ar.style.display = 'none'; status.textContent = 'Session ended.';
+        session = null;
+        ar.style.display = 'none';
+        status.textContent = 'Session ended.';
       });
       reset();
+      updateHint();
       session.requestAnimationFrame(frame);
     } catch (e) {
+      session = null;
       ar.style.display = 'none';
       status.innerHTML = 'Couldn’t start AR: ' + e.message + '.' + link;
     }
   }
 
-  function frame(t, f) {
+  function hitTestPoint(frame, viewerPose) {
+    const camera = viewerPose.transform.position;
+    const candidates = [];
+
+    for (const entry of hitSources) {
+      for (const hit of frame.getHitTestResults(entry.source)) {
+        const hitPose = hit.getPose(refSpace);
+        if (!hitPose) continue;
+        const p = hitPose.transform.position;
+        const distance2 = (p.x-camera.x)**2 + (p.y-camera.y)**2 + (p.z-camera.z)**2;
+        candidates.push({ pos: [p.x, p.y, p.z], distance2 });
+      }
+    }
+
+    candidates.sort((a, b) => a.distance2 - b.distance2);
+    return candidates.length ? candidates[0].pos : null;
+  }
+
+  function depthPoint(frame, view) {
+    if (typeof frame.getDepthInformation !== 'function') return null;
+    try {
+      const info = frame.getDepthInformation(view);
+      if (!info || typeof info.getDepthInMeters !== 'function') return null;
+
+      // Median sampling reduces single-pixel depth noise around the centre ring.
+      const samples = [];
+      for (const y of [.49, .5, .51]) {
+        for (const x of [.49, .5, .51]) {
+          const d = info.getDepthInMeters(x, y);
+          if (Number.isFinite(d) && d >= .08 && d <= 10) samples.push(d);
+        }
+      }
+      if (!samples.length) return null;
+      samples.sort((a, b) => a - b);
+      const depth = samples[Math.floor(samples.length / 2)];
+
+      // At the view centre, depth is the negative view-space Z coordinate.
+      const m = view.transform.matrix;
+      return [m[12] - m[8] * depth, m[13] - m[9] * depth, m[14] - m[10] * depth];
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function frame(t, frame) {
     if (!session) return;
-    session.requestAnimationFrame(frame);
+    session.requestAnimationFrame(frameCallback);
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    const pose = f.getViewerPose(refSpace);
-    if (!pose || !pose.views.length) return;
+    const viewerPose = frame.getViewerPose(refSpace);
+    if (!viewerPose || !viewerPose.views.length) return;
+    const view = viewerPose.views[0];
 
-    // 1. aim: latest surface under the ring, lightly smoothed
-<<<<<<< HEAD
-    let hits = [];
-    for (const source of hitSources) hits.push(...f.getHitTestResults(source));
-    if (hits.length > 1) {
-      const camera = pose.transform.position;
-      hits.sort((a, b) => {
-        const ap = a.getPose(refSpace).transform.position;
-        const bp = b.getPose(refSpace).transform.position;
-        const ad = (ap.x-camera.x)**2 + (ap.y-camera.y)**2 + (ap.z-camera.z)**2;
-        const bd = (bp.x-camera.x)**2 + (bp.y-camera.y)**2 + (bp.z-camera.z)**2;
-        return ad - bd;
-      });
+    const fromDepth = depthPoint(frame, view);
+    if (fromDepth && !depthAvailable) {
+      depthAvailable = true;
+      updateHint();
     }
-=======
-    const hits = f.getHitTestResults(hitSource);
->>>>>>> 4d3470a897336c23a7ac960e0aaeb83ca853d030
-    let now = false;
-    if (hits.length) {
-      const p = hits[0].getPose(refSpace).transform.position;
-      last = last && hasHit ? [last[0] * .6 + p.x * .4, last[1] * .6 + p.y * .4, last[2] * .6 + p.z * .4] : [p.x, p.y, p.z];
-      now = true;
-    }
-    if (now !== hasHit) { hasHit = now; ring.className = now ? '' : 'off'; updateHint(); }
 
-    // 2. place a point (done here because anchors need the current frame)
-    if (pending) {
-      pending = false;
-      if (hasHit && pts.length < 2) {
-        const pt = { pos: last.slice(), anchor: null };
+    rawHit = fromDepth || hitTestPoint(frame, viewerPose);
+    const now = rawHit !== null;
+    if (now) {
+      reticleHit = reticleHit && hasHit
+        ? reticleHit.map((value, i) => value * .65 + rawHit[i] * .35)
+        : rawHit.slice();
+    } else {
+      reticleHit = null;
+    }
+
+    if (now !== hasHit) {
+      hasHit = now;
+      ring.className = now ? '' : 'off';
+      placeBtn.classList.toggle('unavailable', !now || pts.length >= 2);
+      placeBtn.setAttribute('aria-disabled', String(!now || pts.length >= 2));
+      updateHint();
+    }
+
+    if (pendingPos) {
+      const pos = pendingPos;
+      pendingPos = null;
+      if (pts.length < 2) {
+        const pt = { pos, anchor: null };
         pts.push(pt);
-        if (typeof f.createAnchor === 'function') {
-          f.createAnchor(new XRRigidTransform({ x: pt.pos[0], y: pt.pos[1], z: pt.pos[2] }), refSpace)
-            .then(a => { pt.anchor = a; }).catch(() => {});
+        if (typeof frame.createAnchor === 'function') {
+          frame.createAnchor(new XRRigidTransform({ x: pos[0], y: pos[1], z: pos[2] }), refSpace)
+            .then(anchor => { pt.anchor = anchor; })
+            .catch(error => console.warn('Anchor creation failed:', error));
         }
+        placeBtn.classList.toggle('unavailable', pts.length >= 2 || !hasHit);
+        placeBtn.setAttribute('aria-disabled', String(pts.length >= 2 || !hasHit));
         updateHint();
       }
     }
 
-    // 3. anchored points follow the real world, so they don't drift
     for (const pt of pts) {
-      if (pt.anchor && f.trackedAnchors && f.trackedAnchors.has(pt.anchor)) {
-        const ap = f.getPose(pt.anchor.anchorSpace, refSpace);
-        if (ap) { const q = ap.transform.position; pt.pos = [q.x, q.y, q.z]; }
+      if (pt.anchor && frame.trackedAnchors && frame.trackedAnchors.has(pt.anchor)) {
+        const anchorPose = frame.getPose(pt.anchor.anchorSpace, refSpace);
+        if (anchorPose) {
+          const p = anchorPose.transform.position;
+          pt.pos = [p.x, p.y, p.z];
+        }
       }
     }
 
-    // 4. markers and distance
-    const v = pose.views[0], P = v.projectionMatrix, V = v.transform.inverse.matrix;
-    dots.forEach((d, i) => {
-      const s = pts[i] ? screen(pts[i].pos, P, V) : null;
-      if (s) { d.style.display = 'block'; d.style.transform = 'translate(' + s[0] + 'px,' + s[1] + 'px)'; }
-      else d.style.display = 'none';
+    const P = view.projectionMatrix, V = view.transform.inverse.matrix;
+    dots.forEach((dot, i) => {
+      const projected = pts[i] ? screen(pts[i].pos, P, V) : null;
+      if (projected) {
+        dot.style.display = 'block';
+        dot.style.transform = 'translate(' + projected[0] + 'px,' + projected[1] + 'px)';
+      } else {
+        dot.style.display = 'none';
+      }
     });
+
     if (pts.length === 2) show(dist(pts[0].pos, pts[1].pos));
-    else if (pts.length === 1 && hasHit) show(dist(pts[0].pos, last));
+    else if (pts.length === 1 && reticleHit) show(dist(pts[0].pos, reticleHit));
+  }
+
+  // Use a differently named callback so the XRFrame parameter cannot shadow it.
+  function frameCallback(time, xrFrame) {
+    frame(time, xrFrame);
   }
 
   function screen(p, P, V) {
@@ -233,25 +309,55 @@
 
   const dist = (p, q) => (Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]) * 100).toFixed(1) + ' cm';
   let shown = '';
-  function show(t) { if (t !== shown) { shown = t; result.style.display = 'block'; result.textContent = t; } }
-
-  function updateHint() {
-<<<<<<< HEAD
-    hint.textContent = !hasHit && pts.length < 2 ? 'Move your phone slowly to find a surface or textured object'
-=======
-    hint.textContent = !hasHit && pts.length < 2 ? 'Move your phone slowly to find a surface'
->>>>>>> 4d3470a897336c23a7ac960e0aaeb83ca853d030
-      : pts.length === 0 ? 'Aim at point A and tap Place point'
-      : pts.length === 1 ? 'Aim at point B and tap Place point'
-      : 'Done. Tap Reset to measure again';
+  function show(text) {
+    if (text !== shown) {
+      shown = text;
+      result.style.display = 'block';
+      result.textContent = text;
+    }
   }
+
+  function updateHint(message) {
+    if (message) {
+      hint.textContent = message;
+    } else if (pts.length >= 2) {
+      hint.textContent = 'Done. Tap Reset to measure again';
+    } else if (!hasHit) {
+      hint.textContent = depthAvailable
+        ? 'No depth at the ring. Move slowly and improve the lighting'
+        : 'Scan slowly. This device currently detects ' + (hitCapabilities.join(' and ') || 'large surfaces') + ' only';
+    } else if (pts.length === 0) {
+      hint.textContent = 'Target found' + (depthAvailable ? ' with depth' : '') + '. Place point A';
+    } else {
+      hint.textContent = 'Target found. Place point B';
+    }
+  }
+
   function reset() {
-    pts.forEach(p => { try { p.anchor && p.anchor.delete(); } catch (e) {} });
-    pts = []; shown = ''; result.style.display = 'none'; updateHint();
+    pts.forEach(pt => {
+      try { if (pt.anchor) pt.anchor.delete(); } catch (e) {}
+    });
+    pts = [];
+    pendingPos = null;
+    shown = '';
+    result.style.display = 'none';
+    dots.forEach(dot => { dot.style.display = 'none'; });
+    placeBtn.classList.toggle('unavailable', !hasHit);
+    placeBtn.setAttribute('aria-disabled', String(!hasHit));
+    updateHint();
   }
 
-  ['place', 'reset', 'exit'].forEach(id => $(id).addEventListener('beforexrselect', e => e.preventDefault()));
-  $('place').addEventListener('click', () => { pending = true; });
+  ['place', 'reset', 'exit'].forEach(id => $(id).addEventListener('beforexrselect', event => event.preventDefault()));
+  placeBtn.addEventListener('click', () => {
+    if (pts.length >= 2) return;
+    if (!rawHit) {
+      updateHint(depthAvailable
+        ? 'No depth at the ring. Aim at a well-lit target and move slowly'
+        : 'This phone cannot detect that target. Try a large, static, textured surface');
+      return;
+    }
+    pendingPos = rawHit.slice();
+  });
   $('reset').addEventListener('click', reset);
   $('exit').addEventListener('click', () => session && session.end());
   startBtn.addEventListener('click', start);
