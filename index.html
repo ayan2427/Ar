@@ -56,7 +56,7 @@
 
 <div id="intro">
   <h1>AR tape measure</h1>
-  <p>Measure the distance between two points in cm. Android and Chrome only.</p>
+  <p>Measure the distance between two points in cm on surfaces or textured objects. Android and Chrome only.</p>
   <a class="btn install" href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>
   <ol>
     <li>Tap <b>Start measuring</b>.</li>
@@ -71,7 +71,7 @@
   <div id="ring" class="off"></div>
   <div class="dot" id="dotA">A</div>
   <div class="dot" id="dotB">B</div>
-  <div id="hint">Move your phone slowly to find a surface</div>
+  <div id="hint">Move your phone slowly to find a surface or textured object</div>
   <div id="result">0.0 cm</div>
   <div id="bar">
     <button id="reset">Reset</button>
@@ -88,7 +88,7 @@
   const dots = [$('dotA'), $('dotB')];
   const link = ' <a href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>.';
 
-  let session = null, gl = null, refSpace = null, hitSource = null;
+  let session = null, gl = null, refSpace = null, hitSources = [];
   let pts = [];              // placed points: { pos:[x,y,z], anchor }
   let last = null, hasHit = false, pending = false;
 
@@ -114,8 +114,15 @@
       session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
       refSpace = await session.requestReferenceSpace('local');
       const viewer = await session.requestReferenceSpace('viewer');
-      try { hitSource = await session.requestHitTestSource({ space: viewer, entityTypes: ['plane', 'point'] }); }
-      catch (e) { hitSource = await session.requestHitTestSource({ space: viewer }); }
+      try {
+        hitSources.push(await session.requestHitTestSource({ space: viewer, entityTypes: ['point'] }));
+      } catch (e) {}
+      try {
+        hitSources.push(await session.requestHitTestSource({ space: viewer, entityTypes: ['plane'] }));
+      } catch (e) {}
+      if (!hitSources.length) {
+        hitSources.push(await session.requestHitTestSource({ space: viewer }));
+      }
       session.addEventListener('end', () => {
         session = null; ar.style.display = 'none'; status.textContent = 'Session ended.';
       });
@@ -138,7 +145,18 @@
     if (!pose || !pose.views.length) return;
 
     // 1. aim: latest surface under the ring, lightly smoothed
-    const hits = f.getHitTestResults(hitSource);
+    let hits = [];
+    for (const source of hitSources) hits.push(...f.getHitTestResults(source));
+    if (hits.length > 1) {
+      const camera = pose.transform.position;
+      hits.sort((a, b) => {
+        const ap = a.getPose(refSpace).transform.position;
+        const bp = b.getPose(refSpace).transform.position;
+        const ad = (ap.x-camera.x)**2 + (ap.y-camera.y)**2 + (ap.z-camera.z)**2;
+        const bd = (bp.x-camera.x)**2 + (bp.y-camera.y)**2 + (bp.z-camera.z)**2;
+        return ad - bd;
+      });
+    }
     let now = false;
     if (hits.length) {
       const p = hits[0].getPose(refSpace).transform.position;
@@ -197,7 +215,7 @@
   function show(t) { if (t !== shown) { shown = t; result.style.display = 'block'; result.textContent = t; } }
 
   function updateHint() {
-    hint.textContent = !hasHit && pts.length < 2 ? 'Move your phone slowly to find a surface'
+    hint.textContent = !hasHit && pts.length < 2 ? 'Move your phone slowly to find a surface or textured object'
       : pts.length === 0 ? 'Aim at point A and tap Place point'
       : pts.length === 1 ? 'Aim at point B and tap Place point'
       : 'Done. Tap Reset to measure again';
