@@ -110,13 +110,15 @@
     }
   }
 
-  async function addHitSource(viewer, type) {
+  async function addHitSource(viewer, type = null) {
     try {
-      const source = await session.requestHitTestSource({ space: viewer, entityTypes: [type] });
-      hitSources.push({ source, type });
-      hitCapabilities.push(type);
+      const options = type ? { space: viewer, entityTypes: [type] } : { space: viewer };
+      const source = await session.requestHitTestSource(options);
+      const label = type || 'surface';
+      hitSources.push({ source, type: label });
+      hitCapabilities.push(label);
     } catch (e) {
-      console.warn(type + ' hit testing is unavailable:', e);
+      console.warn((type || 'default') + ' hit testing is unavailable:', e);
     }
   }
 
@@ -146,12 +148,11 @@
       hasHit = false;
       pendingPos = null;
       depthAvailable = false;
+      // Always create the unfiltered source. It is the most compatible path on
+      // Chrome/ARCore; filtered sources can exist yet return no results.
+      await addHitSource(viewer);
       await Promise.all([addHitSource(viewer, 'point'), addHitSource(viewer, 'plane')]);
-      if (!hitSources.length) {
-        const source = await session.requestHitTestSource({ space: viewer });
-        hitSources.push({ source, type: 'surface' });
-        hitCapabilities.push('surface');
-      }
+      if (!hitSources.length) throw new Error('No compatible AR hit-test source is available');
 
       session.addEventListener('end', () => {
         session = null;
