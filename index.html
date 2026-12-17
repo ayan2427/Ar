@@ -450,8 +450,8 @@
   }
 
   /* ---------- Overlay drawing ---------- */
-  function roundRect(x, y, w, h, r) {
-    ctx.beginPath();
+  function roundRect(x, y, w, h, r, keepPath) {
+    if (!keepPath) ctx.beginPath();
     ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
@@ -460,7 +460,7 @@
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,.38)';
     ctx.beginPath(); ctx.rect(0, 0, view.width, view.height);
-    roundRect(box.x, box.y, box.w, box.h, 10);
+    roundRect(box.x, box.y, box.w, box.h, 10, true);   // keep the full-screen rect in the same path
     ctx.fill('evenodd');
     ctx.restore();
 
