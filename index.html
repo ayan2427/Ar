@@ -290,8 +290,8 @@
   function getBox() {
     const W = view.width, H = view.height, d = cardDims(), r = d.long / d.short;
     let w, h;
-    if (H >= W) { w = W * .40; h = w * r; if (h > H * .62) { h = H * .62; w = h / r; } }
-    else { h = H * .50; w = h * r; if (w > W * .40) { w = W * .40; h = w / r; } }
+    if (H >= W) { w = W * .28; h = w * r; if (h > H * .38) { h = H * .38; w = h / r; } }
+    else { h = H * .34; w = h * r; if (w > W * .28) { w = W * .28; h = w / r; } }
     const margin = W * .05;
     const x = side === 'left' ? margin : W - w - margin;
     const y = (H - h) / 2;
