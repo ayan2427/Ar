@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AR Tape Measure</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #ffc800; color: #17140a;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  #intro { max-width: 420px; width: 100%; }
+  h1 { font-size: 2.2rem; line-height: 1; margin: 0 0 12px; }
+  p, li { font-size: 1.02rem; line-height: 1.45; }
+  ol { padding-left: 1.2em; margin: 0 0 16px; }
+  button, .btn {
+    font: inherit; font-weight: 700; border: 0; border-radius: 12px; padding: 14px 20px;
+    display: block; width: 100%; text-align: center; text-decoration: none; cursor: pointer;
+  }
+  #start { background: #17140a; color: #ffc800; font-size: 1.15rem; margin-top: 8px; }
+  #start:disabled { opacity: .45; }
+  .install { background: #fffaf0; color: #17140a; border: 2px solid #17140a; }
+  #status { margin-top: 12px; min-height: 2.6em; font-size: .95rem; }
+  #status a { color: #17140a; font-weight: 700; }
+
+  #ar { display: none; position: fixed; inset: 0; color: #fffaf0; overflow: hidden; }
+  #ring {
+    position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+    border: 4px solid #ffc800; border-radius: 50%; box-shadow: 0 0 0 2px #17140a; pointer-events: none;
+  }
+  #ring.off { opacity: .35; }
+  .dot {
+    position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px;
+    border-radius: 50%; background: #ffc800; color: #17140a; border: 3px solid #17140a;
+    font-weight: 800; font-size: 13px; line-height: 20px; text-align: center;
+    display: none; pointer-events: none; will-change: transform;
+  }
+  #hint {
+    position: absolute; top: 14px; left: 14px; right: 14px; padding: 10px 14px; border-radius: 12px;
+    background: rgba(23,20,10,.8); text-align: center;
+  }
+  #result {
+    position: absolute; top: 70px; left: 50%; transform: translateX(-50%); display: none;
+    background: #ffc800; color: #17140a; padding: 6px 18px; border-radius: 12px;
+    font-size: 2rem; font-weight: 800;
+  }
+  #bar { position: absolute; left: 14px; right: 14px; bottom: 20px; display: flex; gap: 10px; }
+  #bar button { flex: 1; background: rgba(23,20,10,.8); color: #fffaf0; }
+  #bar #place { flex: 2; background: #ffc800; color: #17140a; font-size: 1.1rem; }
+  #bar #place.unavailable { opacity: .5; }
+</style>
+</head>
+<body>
+
+<div id="intro">
+  <h1>AR tape measure</h1>
+  <p>Measure between two detected points. Small or irregular objects require a phone and browser with WebXR depth sensing.</p>
+  <a class="btn install" href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>
+  <ol>
+    <li>Tap <b>Start measuring</b> and scan the target slowly.</li>
+    <li>Aim the centre ring at point A and tap <b>Place point</b>.</li>
+    <li>Aim at point B and tap <b>Place point</b>.</li>
+  </ol>
+  <button id="start" disabled>Start measuring</button>
+  <div id="status">Checking AR support…</div>
+</div>
+
+<div id="ar">
+  <div id="ring" class="off"></div>
+  <div class="dot" id="dotA">A</div>
+  <div class="dot" id="dotB">B</div>
+  <div id="hint">Move your phone slowly to find a surface</div>
+  <div id="result">0.0 cm</div>
+  <div id="bar">
+    <button id="reset">Reset</button>
+    <button id="place" class="unavailable" aria-disabled="true">Place point</button>
+    <button id="exit">Exit</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const ar = $('ar'), ring = $('ring'), hint = $('hint'), result = $('result');
+  const status = $('status'), startBtn = $('start'), placeBtn = $('place');
+  const dots = [$('dotA'), $('dotB')];
+  const link = ' <a href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>.';
+
+  let session = null, gl = null, refSpace = null;
+  let hitSources = [];
+  let pts = [];
+  let rawHit = null, rawHitSource = null, reticleHit = null, hasHit = false, pendingPos = null;
+  let depthAvailable = false, hitCapabilities = [];
+
+  async function check() {
+    if (!window.isSecureContext) { status.textContent = 'Open this page over HTTPS.'; return; }
+    if (!navigator.xr) { status.innerHTML = 'WebXR isn’t available. Use Chrome on Android.' + link; return; }
+    try {
+      if (await navigator.xr.isSessionSupported('immersive-ar')) {
+        status.textContent = 'Ready.';
+        startBtn.disabled = false;
+      } else {
+        status.innerHTML = 'AR isn’t available on this phone or browser.' + link;
+      }
+    } catch (e) {
+      status.textContent = 'Error: ' + e.message;
+    }
+  }
+
+  async function addHitSource(viewer, type = null) {
+    try {
+      const options = type ? { space: viewer, entityTypes: [type] } : { space: viewer };
+      const source = await session.requestHitTestSource(options);
+      const label = type || 'surface';
+      hitSources.push({ source, type: label });
+      hitCapabilities.push(label);
+    } catch (e) {
+      console.warn((type || 'default') + ' hit testing is unavailable:', e);
+    }
+  }
+
+  async function start() {
+    try {
+      ar.style.display = 'block';
+      gl = document.createElement('canvas').getContext('webgl', { xrCompatible: true });
+      if (!gl) throw new Error('WebGL is unavailable');
+
+      session = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay', 'anchors', 'depth-sensing'],
+        domOverlay: { root: ar },
+        depthSensing: {
+          usagePreference: ['cpu-optimized'],
+          dataFormatPreference: ['float32', 'unsigned-short', 'luminance-alpha']
+        }
+      });
+      session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+      refSpace = await session.requestReferenceSpace('local');
+      const viewer = await session.requestReferenceSpace('viewer');
+
+      hitSources = [];
+      hitCapabilities = [];
+      rawHit = null;
+      rawHitSource = null;
+      reticleHit = null;
+      hasHit = false;
+      pendingPos = null;
+      depthAvailable = false;
+      // Always create the unfiltered source. It is the most compatible path on
+      // Chrome/ARCore; filtered sources can exist yet return no results.
+      await addHitSource(viewer);
+      await Promise.all([addHitSource(viewer, 'point'), addHitSource(viewer, 'plane')]);
+      if (!hitSources.length) throw new Error('No compatible AR hit-test source is available');
+
+      session.addEventListener('end', () => {
+        session = null;
+        ar.style.display = 'none';
+        status.textContent = 'Session ended.';
+      });
+      reset();
+      updateHint();
+      session.requestAnimationFrame(frame);
+    } catch (e) {
+      session = null;
+      ar.style.display = 'none';
+      status.innerHTML = 'Couldn’t start AR: ' + e.message + '.' + link;
+    }
+  }
+
+  function hitTestPoint(frame, viewerPose) {
+    const camera = viewerPose.transform.position;
+    const candidates = [];
+
+    for (const entry of hitSources) {
+      for (const hit of frame.getHitTestResults(entry.source)) {
+        const hitPose = hit.getPose(refSpace);
+        if (!hitPose) continue;
+        const p = hitPose.transform.position;
+        const distance2 = (p.x-camera.x)**2 + (p.y-camera.y)**2 + (p.z-camera.z)**2;
+        candidates.push({ pos: [p.x, p.y, p.z], distance2, source: entry.type });
+      }
+    }
+
+    candidates.sort((a, b) => a.distance2 - b.distance2);
+    return candidates.length ? candidates[0] : null;
+  }
+
+  function depthPoint(frame, view) {
+    if (typeof frame.getDepthInformation !== 'function') return null;
+    try {
+      const info = frame.getDepthInformation(view);
+      if (!info || typeof info.getDepthInMeters !== 'function') return null;
+
+      // Median sampling reduces single-pixel depth noise around the centre ring.
+      const samples = [];
+      for (const y of [.49, .5, .51]) {
+        for (const x of [.49, .5, .51]) {
+          const d = info.getDepthInMeters(x, y);
+          if (Number.isFinite(d) && d >= .08 && d <= 10) samples.push(d);
+        }
+      }
+      if (!samples.length) return null;
+      samples.sort((a, b) => a - b);
+      const depth = samples[Math.floor(samples.length / 2)];
+
+      // At the view centre, depth is the negative view-space Z coordinate.
+      const m = view.transform.matrix;
+      return [m[12] - m[8] * depth, m[13] - m[9] * depth, m[14] - m[10] * depth];
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function frame(t, frame) {
+    if (!session) return;
+    session.requestAnimationFrame(frameCallback);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    const viewerPose = frame.getViewerPose(refSpace);
+    if (!viewerPose || !viewerPose.views.length) return;
+    const view = viewerPose.views[0];
+
+    const fromDepth = depthPoint(frame, view);
+    const fromHit = hitTestPoint(frame, viewerPose);
+    if (fromDepth && !depthAvailable) {
+      depthAvailable = true;
+      updateHint();
+    }
+
+    // Prefer ARCore's stable tracked geometry when depth and hit testing agree.
+    // Use depth only for a foreground object that is clearly in front of the hit.
+    let selected = null;
+    if (fromHit && fromDepth) {
+      const camera = viewerPose.transform.position;
+      const depthDistance = Math.hypot(
+        fromDepth[0] - camera.x,
+        fromDepth[1] - camera.y,
+        fromDepth[2] - camera.z
+      );
+      selected = depthDistance + .08 < Math.sqrt(fromHit.distance2)
+        ? { pos: fromDepth, source: 'depth' }
+        : { pos: fromHit.pos, source: 'hit-' + fromHit.source };
+    } else if (fromHit) {
+      selected = { pos: fromHit.pos, source: 'hit-' + fromHit.source };
+    } else if (fromDepth) {
+      selected = { pos: fromDepth, source: 'depth' };
+    }
+
+    rawHit = selected ? selected.pos : null;
+    const nextSource = selected ? selected.source : null;
+    const now = rawHit !== null;
+    if (now) {
+      const jump = reticleHit ? Math.hypot(
+        rawHit[0] - reticleHit[0],
+        rawHit[1] - reticleHit[1],
+        rawHit[2] - reticleHit[2]
+      ) : Infinity;
+      const resetSmoothing = !reticleHit || rawHitSource !== nextSource || jump > .15;
+      reticleHit = resetSmoothing
+        ? rawHit.slice()
+        : reticleHit.map((value, i) => value * .55 + rawHit[i] * .45);
+    } else {
+      reticleHit = null;
+    }
+    const sourceChanged = rawHitSource !== nextSource;
+    rawHitSource = nextSource;
+
+    if (now !== hasHit) {
+      hasHit = now;
+      ring.className = now ? '' : 'off';
+      placeBtn.classList.toggle('unavailable', !now || pts.length >= 2);
+      placeBtn.setAttribute('aria-disabled', String(!now || pts.length >= 2));
+      updateHint();
+    } else if (sourceChanged) {
+      updateHint();
+    }
+
+    if (pendingPos) {
+      const pos = pendingPos;
+      pendingPos = null;
+      if (pts.length < 2) {
+        const pt = { pos, anchor: null };
+        pts.push(pt);
+        if (typeof frame.createAnchor === 'function') {
+          frame.createAnchor(new XRRigidTransform({ x: pos[0], y: pos[1], z: pos[2] }), refSpace)
+            .then(anchor => { pt.anchor = anchor; })
+            .catch(error => console.warn('Anchor creation failed:', error));
+        }
+        placeBtn.classList.toggle('unavailable', pts.length >= 2 || !hasHit);
+        placeBtn.setAttribute('aria-disabled', String(pts.length >= 2 || !hasHit));
+        updateHint();
+      }
+    }
+
+    for (const pt of pts) {
+      if (pt.anchor && frame.trackedAnchors && frame.trackedAnchors.has(pt.anchor)) {
+        const anchorPose = frame.getPose(pt.anchor.anchorSpace, refSpace);
+        if (anchorPose) {
+          const p = anchorPose.transform.position;
+          pt.pos = [p.x, p.y, p.z];
+        }
+      }
+    }
+
+    const P = view.projectionMatrix, V = view.transform.inverse.matrix;
+    dots.forEach((dot, i) => {
+      const projected = pts[i] ? screen(pts[i].pos, P, V) : null;
+      if (projected) {
+        dot.style.display = 'block';
+        dot.style.transform = 'translate(' + projected[0] + 'px,' + projected[1] + 'px)';
+      } else {
+        dot.style.display = 'none';
+      }
+    });
+
+    if (pts.length === 2) {
+      show(dist(pts[0].pos, pts[1].pos));
+    } else if (pts.length === 1 && reticleHit) {
+      show(dist(pts[0].pos, reticleHit));
+    } else if (pts.length === 1) {
+      shown = '';
+      result.style.display = 'none';
+    }
+  }
+
+  // Use a differently named callback so the XRFrame parameter cannot shadow it.
+  function frameCallback(time, xrFrame) {
+    frame(time, xrFrame);
+  }
+
+  function screen(p, P, V) {
+    const x = p[0], y = p[1], z = p[2];
+    const vx = V[0]*x + V[4]*y + V[8]*z  + V[12];
+    const vy = V[1]*x + V[5]*y + V[9]*z  + V[13];
+    const vz = V[2]*x + V[6]*y + V[10]*z + V[14];
+    const w  = P[3]*vx + P[7]*vy + P[11]*vz + P[15];
+    if (w <= 0) return null;
+    const cx = P[0]*vx + P[4]*vy + P[8]*vz  + P[12];
+    const cy = P[1]*vx + P[5]*vy + P[9]*vz  + P[13];
+    return [Math.round((cx / w * .5 + .5) * innerWidth), Math.round((1 - (cy / w * .5 + .5)) * innerHeight)];
+  }
+
+  const dist = (p, q) => (Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]) * 100).toFixed(1) + ' cm';
+  let shown = '';
+  function show(text) {
+    if (text !== shown) {
+      shown = text;
+      result.style.display = 'block';
+      result.textContent = text;
+    }
+  }
+
+  function updateHint(message) {
+    if (message) {
+      hint.textContent = message;
+    } else if (pts.length >= 2) {
+      hint.textContent = 'Done. Tap Reset to measure again';
+    } else if (!hasHit) {
+      hint.textContent = depthAvailable
+        ? 'No depth at the ring. Move slowly and improve the lighting'
+        : 'Scan slowly. This device currently detects ' + (hitCapabilities.join(' and ') || 'large surfaces') + ' only';
+    } else if (pts.length === 0) {
+      hint.textContent = rawHitSource === 'depth'
+        ? 'Depth target found. Hold still, then place point A (approximate)'
+        : 'Stable surface found. Hold still, then place point A';
+    } else {
+      hint.textContent = rawHitSource === 'depth'
+        ? 'Depth target found. Hold still, then place point B (approximate)'
+        : 'Stable surface found. Hold still, then place point B';
+    }
+  }
+
+  function reset() {
+    pts.forEach(pt => {
+      try { if (pt.anchor) pt.anchor.delete(); } catch (e) {}
+    });
+    pts = [];
+    pendingPos = null;
+    shown = '';
+    result.style.display = 'none';
+    dots.forEach(dot => { dot.style.display = 'none'; });
+    placeBtn.classList.toggle('unavailable', !hasHit);
+    placeBtn.setAttribute('aria-disabled', String(!hasHit));
+    updateHint();
+  }
+
+  ['place', 'reset', 'exit'].forEach(id => $(id).addEventListener('beforexrselect', event => event.preventDefault()));
+  placeBtn.addEventListener('click', () => {
+    if (pts.length >= 2) return;
+    if (!rawHit) {
+      updateHint(depthAvailable
+        ? 'No depth at the ring. Aim at a well-lit target and move slowly'
+        : 'This phone cannot detect that target. Try a large, static, textured surface');
+      return;
+    }
+    // Save the same stabilized point shown by the live measurement.
+    pendingPos = (reticleHit || rawHit).slice();
+  });
+  $('reset').addEventListener('click', reset);
+  $('exit').addEventListener('click', () => session && session.end());
+  startBtn.addEventListener('click', start);
+
+  check();
+})();
+</script>
+</body>
+</html>

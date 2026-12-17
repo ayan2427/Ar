@@ -2,411 +2,563 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>AR Tape Measure</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0f14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Card Scale</title>
+<script async src="https://docs.opencv.org/4.8.0/opencv.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    background: #ffc800; color: #17140a;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    display: flex; align-items: center; justify-content: center; padding: 20px;
+  :root {
+    --bg: #0b0f14; --panel: rgba(16,22,30,.88); --line: rgba(255,255,255,.14);
+    --text: #f4f7fb; --muted: #9aa7b6; --accent: #35e0a1; --warn: #ffb020; --bad: #ff5d5d;
+    --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
   }
-  #intro { max-width: 420px; width: 100%; }
-  h1 { font-size: 2.2rem; line-height: 1; margin: 0 0 12px; }
-  p, li { font-size: 1.02rem; line-height: 1.45; }
-  ol { padding-left: 1.2em; margin: 0 0 16px; }
-  button, .btn {
-    font: inherit; font-weight: 700; border: 0; border-radius: 12px; padding: 14px 20px;
-    display: block; width: 100%; text-align: center; text-decoration: none; cursor: pointer;
-  }
-  #start { background: #17140a; color: #ffc800; font-size: 1.15rem; margin-top: 8px; }
-  #start:disabled { opacity: .45; }
-  .install { background: #fffaf0; color: #17140a; border: 2px solid #17140a; }
-  #status { margin-top: 12px; min-height: 2.6em; font-size: .95rem; }
-  #status a { color: #17140a; font-weight: 700; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overscroll-behavior: none; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+  .screen { position: fixed; inset: 0; display: none; }
+  .screen.active { display: flex; }
 
-  #ar { display: none; position: fixed; inset: 0; color: #fffaf0; overflow: hidden; }
-  #ring {
-    position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
-    border: 4px solid #ffc800; border-radius: 50%; box-shadow: 0 0 0 2px #17140a; pointer-events: none;
+  /* Welcome */
+  #welcome {
+    flex-direction: column; justify-content: space-between;
+    padding: calc(28px + var(--safe-top)) 22px calc(22px + var(--safe-bottom));
+    background: radial-gradient(120% 70% at 50% 0%, #153044 0%, var(--bg) 62%);
   }
-  #ring.off { opacity: .35; }
-  .dot {
-    position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px;
-    border-radius: 50%; background: #ffc800; color: #17140a; border: 3px solid #17140a;
-    font-weight: 800; font-size: 13px; line-height: 20px; text-align: center;
-    display: none; pointer-events: none; will-change: transform;
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: .02em; color: var(--muted); }
+  .brand i { width: 36px; height: 24px; border: 2px solid var(--accent); border-radius: 6px; position: relative; }
+  .brand i::after { content: ""; position: absolute; left: 4px; right: 12px; top: 6px; height: 3px; background: var(--accent); border-radius: 2px; }
+  h1 { font-size: 2rem; line-height: 1.1; margin: 22px 0 10px; }
+  .lead { color: var(--muted); font-size: 1rem; line-height: 1.5; margin: 0; }
+  .steps { list-style: none; padding: 0; margin: 26px 0 0; display: grid; gap: 12px; }
+  .steps li { display: flex; gap: 14px; align-items: center; padding: 14px; border-radius: 16px; background: rgba(255,255,255,.06); border: 1px solid var(--line); }
+  .steps b { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #05281c; }
+  .steps span { font-size: .98rem; line-height: 1.35; }
+  .primary { width: 100%; padding: 17px; border-radius: 16px; background: var(--accent); color: #05281c; font-weight: 800; font-size: 1.08rem; }
+  .primary:disabled { opacity: .5; }
+  .ghost { padding: 14px 16px; border-radius: 14px; background: rgba(255,255,255,.1); border: 1px solid var(--line); font-weight: 600; }
+  #welcomeNote { min-height: 1.4em; margin: 10px 2px 12px; font-size: .9rem; color: var(--muted); text-align: center; }
+  #welcomeNote.error { color: var(--bad); }
+
+  /* Camera */
+  #camera { background: #000; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #video { display: none; }
+  .top {
+    position: absolute; left: 14px; right: 14px; top: calc(12px + var(--safe-top));
+    display: grid; gap: 10px; pointer-events: none;
   }
-  #hint {
-    position: absolute; top: 14px; left: 14px; right: 14px; padding: 10px 14px; border-radius: 12px;
-    background: rgba(23,20,10,.8); text-align: center;
+  .pill {
+    padding: 11px 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); text-align: center; font-weight: 600; font-size: .98rem;
   }
-  #result {
-    position: absolute; top: 70px; left: 50%; transform: translateX(-50%); display: none;
-    background: #ffc800; color: #17140a; padding: 6px 18px; border-radius: 12px;
-    font-size: 2rem; font-weight: 800;
+  .meter { height: 8px; border-radius: 99px; background: rgba(255,255,255,.18); overflow: hidden; }
+  .meter > div { height: 100%; width: 0; background: var(--bad); transition: width .12s linear, background .2s; }
+  #pct { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); padding: 0 2px; }
+  #pct b { color: var(--text); }
+
+  .shutter {
+    position: absolute; left: 50%; bottom: calc(84px + var(--safe-bottom)); transform: translateX(-50%);
+    width: 76px; height: 76px; border-radius: 50%; background: transparent; border: 4px solid #fff;
+    display: grid; place-items: center; padding: 0;
   }
-  #bar { position: absolute; left: 14px; right: 14px; bottom: 20px; display: flex; gap: 10px; }
-  #bar button { flex: 1; background: rgba(23,20,10,.8); color: #fffaf0; }
-  #bar #place { flex: 2; background: #ffc800; color: #17140a; font-size: 1.1rem; }
-  #bar #place.unavailable { opacity: .5; }
+  .shutter::after { content: ""; width: 56px; height: 56px; border-radius: 50%; background: #fff; transition: background .2s, transform .1s; }
+  .shutter.ready { border-color: var(--accent); }
+  .shutter.ready::after { background: var(--accent); }
+  .shutter:active::after { transform: scale(.88); }
+  .check { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--text); font-size: .95rem; }
+  .check input { width: 20px; height: 20px; accent-color: var(--accent); }
+  .controls {
+    position: absolute; left: 14px; right: 14px; bottom: calc(14px + var(--safe-bottom));
+    display: grid; grid-template-columns: 1fr 1fr 56px; gap: 10px;
+  }
+  .controls .ghost { background: var(--panel); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .controls .icon { padding: 0; font-size: 1.3rem; }
+
+  /* Sheets */
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+    padding: 20px 18px calc(18px + var(--safe-bottom)); border-radius: 26px 26px 0 0;
+    background: #121a24; border-top: 1px solid var(--line);
+    transform: translateY(105%); transition: transform .28s ease; box-shadow: 0 -20px 50px rgba(0,0,0,.5);
+  }
+  .sheet.open { transform: none; }
+  .sheet h2 { margin: 0 0 4px; font-size: 1.25rem; }
+  .sheet p { margin: 0 0 14px; color: var(--muted); font-size: .92rem; line-height: 1.4; }
+  .big { font-size: 2.6rem; font-weight: 800; color: var(--accent); line-height: 1; margin: 8px 0 4px; }
+  .rows { display: grid; gap: 8px; margin: 14px 0 16px; }
+  .row { display: flex; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.06); font-size: .95rem; }
+  .row span:first-child { color: var(--muted); }
+  label { display: block; margin: 14px 0 6px; color: var(--muted); font-size: .86rem; }
+  select, input[type=number] {
+    width: 100%; padding: 13px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(255,255,255,.07); color: var(--text); font: inherit;
+  }
+  select option { color: #000; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .hidden { display: none !important; }
+  #scrim { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.45); display: none; }
+  #scrim.show { display: block; }
 </style>
 </head>
 <body>
 
-<div id="intro">
-  <h1>AR tape measure</h1>
-  <p>Measure between two detected points. Small or irregular objects require a phone and browser with WebXR depth sensing.</p>
-  <a class="btn install" href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>
-  <ol>
-    <li>Tap <b>Start measuring</b> and scan the target slowly.</li>
-    <li>Aim the centre ring at point A and tap <b>Place point</b>.</li>
-    <li>Aim at point B and tap <b>Place point</b>.</li>
-  </ol>
-  <button id="start" disabled>Start measuring</button>
-  <div id="status">Checking AR support…</div>
-</div>
-
-<div id="ar">
-  <div id="ring" class="off"></div>
-  <div class="dot" id="dotA">A</div>
-  <div class="dot" id="dotB">B</div>
-  <div id="hint">Move your phone slowly to find a surface</div>
-  <div id="result">0.0 cm</div>
-  <div id="bar">
-    <button id="reset">Reset</button>
-    <button id="place" class="unavailable" aria-disabled="true">Place point</button>
-    <button id="exit">Exit</button>
+<section id="welcome" class="screen active">
+  <div>
+    <div class="brand"><i></i> CARD SCALE</div>
+    <h1>Turn any card into a ruler</h1>
+    <p class="lead">Fit a card inside the on-screen box. When it matches, the app locks and converts pixels to centimetres.</p>
+    <ol class="steps">
+      <li><b>1</b><span>Open the live camera. A card-shaped box appears on the left or right.</span></li>
+      <li><b>2</b><span>Hold your card flat inside the box until the match meter turns green.</span></li>
+      <li><b>3</b><span>The scale locks automatically in pixels per centimetre.</span></li>
+    </ol>
   </div>
-</div>
+  <div>
+    <div id="welcomeNote">Loading vision engine…</div>
+    <button id="startBtn" class="primary" disabled>Open camera</button>
+  </div>
+</section>
 
+<section id="camera" class="screen">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="view"></canvas>
+
+  <div class="top">
+    <div id="statusPill" class="pill">Starting camera…</div>
+    <div>
+      <div class="meter"><div id="meterFill"></div></div>
+      <div id="pct"><span>Card match</span><b id="pctText">0%</b></div>
+    </div>
+  </div>
+
+  <button id="shutterBtn" class="shutter" aria-label="Capture and lock scale"></button>
+
+  <div class="controls">
+    <button id="sideBtn" class="ghost">⇄ Box side</button>
+    <button id="resetBtn" class="ghost">↺ Restream</button>
+    <button id="settingsBtn" class="ghost icon" aria-label="Settings">⚙</button>
+  </div>
+
+  <div id="scrim"></div>
+
+  <div id="resultSheet" class="sheet">
+    <h2>Image captured</h2>
+    <p>Valid for objects on the same flat surface and at the same distance as the card.</p>
+    <div class="big" id="bigScale">0</div>
+    <div style="color:var(--muted)">pixels per centimetre</div>
+    <div class="rows">
+      <div class="row"><span>1 cm equals</span><b id="rowCm">-</b></div>
+      <div class="row"><span>Card size</span><b id="rowCard">-</b></div>
+      <div class="row"><span>Overlap match</span><b id="rowMatch">-</b></div>
+    </div>
+    <button id="againBtn" class="primary">↺ Restream camera</button>
+  </div>
+
+  <div id="settingsSheet" class="sheet">
+    <h2>Settings</h2>
+    <label for="cardSel">Reference card</label>
+    <select id="cardSel">
+      <option value="std">Standard ATM / credit card (8.56 × 5.398 cm)</option>
+      <option value="custom">Custom size</option>
+    </select>
+    <div id="customBox" class="pair hidden">
+      <div><label for="cw">Long side (cm)</label><input id="cw" type="number" step="0.01" min="1" max="40" value="8.56"></div>
+      <div><label for="ch">Short side (cm)</label><input id="ch" type="number" step="0.01" min="1" max="40" value="5.398"></div>
+    </div>
+    <label class="check"><input id="auto" type="checkbox" checked> Auto-lock when matched</label>
+    <label for="thr">Lock at overlap: <b id="thrText">99%</b></label>
+    <input id="thr" type="range" min="85" max="99" step="1" value="99">
+    <p style="margin-top:10px">Higher means stricter. 99% needs a very steady hand and good light.</p>
+    <button id="closeSettings" class="primary">Done</button>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const ar = $('ar'), ring = $('ring'), hint = $('hint'), result = $('result');
-  const status = $('status'), startBtn = $('start'), placeBtn = $('place');
-  const dots = [$('dotA'), $('dotB')];
-  const link = ' <a href="https://play.google.com/store/apps/details?id=com.google.ar.core" target="_blank" rel="noopener">Install Google Play Services for AR</a>.';
+  const video = $('video'), view = $('view'), ctx = view.getContext('2d', { willReadFrequently: true });
+  const statusPill = $('statusPill'), meterFill = $('meterFill'), pctText = $('pctText');
+  const welcomeNote = $('welcomeNote'), startBtn = $('startBtn');
+  const resultSheet = $('resultSheet'), settingsSheet = $('settingsSheet'), scrim = $('scrim');
 
-  let session = null, gl = null, refSpace = null;
-  let hitSources = [];
-  let pts = [];
-  let rawHit = null, rawHitSource = null, reticleHit = null, hasHit = false, pendingPos = null;
-  let depthAvailable = false, hitCapabilities = [];
+  const STD = { long: 8.56, short: 5.398 };
+  const LOCK_FRAMES = 6;            // consecutive passing detections required to lock
+  const saved = JSON.parse(localStorage.getItem('cardScale') || '{}');
+  const cfg = {
+    mode: saved.mode === 'custom' ? 'custom' : 'std',
+    long: saved.long || STD.long,
+    short: saved.short || STD.short,
+    threshold: saved.threshold || 99,
+    auto: saved.auto !== false
+  };
 
-  async function check() {
-    if (!window.isSecureContext) { status.textContent = 'Open this page over HTTPS.'; return; }
-    if (!navigator.xr) { status.innerHTML = 'WebXR isn’t available. Use Chrome on Android.' + link; return; }
-    try {
-      if (await navigator.xr.isSessionSupported('immersive-ar')) {
-        status.textContent = 'Ready.';
-        startBtn.disabled = false;
-      } else {
-        status.innerHTML = 'AR isn’t available on this phone or browser.' + link;
-      }
-    } catch (e) {
-      status.textContent = 'Error: ' + e.message;
-    }
+  let cvReady = false, running = false, stream = null;
+  let side = 'left', locked = false, frozen = false, stable = 0, tick = 0;
+  let shownPct = 0, bestQuad = null, bestScore = 0, lockInfo = null, lastGood = 0;
+
+  const stats = { contours: 0, quads: 0, error: null };
+  function notify(title, text, icon) {
+    if (window.Swal) {
+      Swal.fire({ title, text, icon: icon || 'warning', confirmButtonText: 'OK',
+        background: '#121a24', color: '#f4f7fb', confirmButtonColor: '#35e0a1' });
+    } else alert(title + '\n' + text);
   }
-
-  async function addHitSource(viewer, type = null) {
-    try {
-      const options = type ? { space: viewer, entityTypes: [type] } : { space: viewer };
-      const source = await session.requestHitTestSource(options);
-      const label = type || 'surface';
-      hitSources.push({ source, type: label });
-      hitCapabilities.push(label);
-    } catch (e) {
-      console.warn((type || 'default') + ' hit testing is unavailable:', e);
-    }
+  let errorShown = false;
+  function reportError(e) {
+    stats.error = e && e.message ? e.message : String(e);
+    console.error(e);
+    if (!errorShown) { errorShown = true; notify('Something went wrong', stats.error, 'error'); }
   }
+  addEventListener('error', ev => reportError(ev.error || ev.message));
+  addEventListener('unhandledrejection', ev => reportError(ev.reason));
 
-  async function start() {
-    try {
-      ar.style.display = 'block';
-      gl = document.createElement('canvas').getContext('webgl', { xrCompatible: true });
-      if (!gl) throw new Error('WebGL is unavailable');
+  const save = () => localStorage.setItem('cardScale', JSON.stringify(cfg));
+  const cardDims = () => {
+    const a = Math.max(cfg.long, cfg.short), b = Math.min(cfg.long, cfg.short);
+    return { long: a, short: b };
+  };
 
-      session = await navigator.xr.requestSession('immersive-ar', {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay', 'anchors', 'depth-sensing'],
-        domOverlay: { root: ar },
-        depthSensing: {
-          usagePreference: ['cpu-optimized'],
-          dataFormatPreference: ['float32', 'unsigned-short', 'luminance-alpha']
-        }
-      });
-      session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
-      refSpace = await session.requestReferenceSpace('local');
-      const viewer = await session.requestReferenceSpace('viewer');
-
-      hitSources = [];
-      hitCapabilities = [];
-      rawHit = null;
-      rawHitSource = null;
-      reticleHit = null;
-      hasHit = false;
-      pendingPos = null;
-      depthAvailable = false;
-      // Always create the unfiltered source. It is the most compatible path on
-      // Chrome/ARCore; filtered sources can exist yet return no results.
-      await addHitSource(viewer);
-      await Promise.all([addHitSource(viewer, 'point'), addHitSource(viewer, 'plane')]);
-      if (!hitSources.length) throw new Error('No compatible AR hit-test source is available');
-
-      session.addEventListener('end', () => {
-        session = null;
-        ar.style.display = 'none';
-        status.textContent = 'Session ended.';
-      });
-      reset();
-      updateHint();
-      session.requestAnimationFrame(frame);
-    } catch (e) {
-      session = null;
-      ar.style.display = 'none';
-      status.innerHTML = 'Couldn’t start AR: ' + e.message + '.' + link;
+  /* ---------- OpenCV loading ---------- */
+  const poll = setInterval(() => {
+    if (window.cv && window.cv.Mat) {
+      clearInterval(poll); cvReady = true;
+      welcomeNote.textContent = 'Ready. Use the rear camera in good light.';
+      startBtn.disabled = false;
     }
-  }
-
-  function hitTestPoint(frame, viewerPose) {
-    const camera = viewerPose.transform.position;
-    const candidates = [];
-
-    for (const entry of hitSources) {
-      for (const hit of frame.getHitTestResults(entry.source)) {
-        const hitPose = hit.getPose(refSpace);
-        if (!hitPose) continue;
-        const p = hitPose.transform.position;
-        const distance2 = (p.x-camera.x)**2 + (p.y-camera.y)**2 + (p.z-camera.z)**2;
-        candidates.push({ pos: [p.x, p.y, p.z], distance2, source: entry.type });
-      }
+  }, 150);
+  setTimeout(() => {
+    if (!cvReady) {
+      welcomeNote.textContent = 'Vision engine is slow to load. Check your internet connection.';
+      welcomeNote.className = 'error';
     }
+  }, 15000);
 
-    candidates.sort((a, b) => a.distance2 - b.distance2);
-    return candidates.length ? candidates[0] : null;
-  }
-
-  function depthPoint(frame, view) {
-    if (typeof frame.getDepthInformation !== 'function') return null;
-    try {
-      const info = frame.getDepthInformation(view);
-      if (!info || typeof info.getDepthInMeters !== 'function') return null;
-
-      // Median sampling reduces single-pixel depth noise around the centre ring.
-      const samples = [];
-      for (const y of [.49, .5, .51]) {
-        for (const x of [.49, .5, .51]) {
-          const d = info.getDepthInMeters(x, y);
-          if (Number.isFinite(d) && d >= .08 && d <= 10) samples.push(d);
-        }
-      }
-      if (!samples.length) return null;
-      samples.sort((a, b) => a - b);
-      const depth = samples[Math.floor(samples.length / 2)];
-
-      // At the view centre, depth is the negative view-space Z coordinate.
-      const m = view.transform.matrix;
-      return [m[12] - m[8] * depth, m[13] - m[9] * depth, m[14] - m[10] * depth];
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function frame(t, frame) {
-    if (!session) return;
-    session.requestAnimationFrame(frameCallback);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    const viewerPose = frame.getViewerPose(refSpace);
-    if (!viewerPose || !viewerPose.views.length) return;
-    const view = viewerPose.views[0];
-
-    const fromDepth = depthPoint(frame, view);
-    const fromHit = hitTestPoint(frame, viewerPose);
-    if (fromDepth && !depthAvailable) {
-      depthAvailable = true;
-      updateHint();
-    }
-
-    // Prefer ARCore's stable tracked geometry when depth and hit testing agree.
-    // Use depth only for a foreground object that is clearly in front of the hit.
-    let selected = null;
-    if (fromHit && fromDepth) {
-      const camera = viewerPose.transform.position;
-      const depthDistance = Math.hypot(
-        fromDepth[0] - camera.x,
-        fromDepth[1] - camera.y,
-        fromDepth[2] - camera.z
-      );
-      selected = depthDistance + .08 < Math.sqrt(fromHit.distance2)
-        ? { pos: fromDepth, source: 'depth' }
-        : { pos: fromHit.pos, source: 'hit-' + fromHit.source };
-    } else if (fromHit) {
-      selected = { pos: fromHit.pos, source: 'hit-' + fromHit.source };
-    } else if (fromDepth) {
-      selected = { pos: fromDepth, source: 'depth' };
-    }
-
-    rawHit = selected ? selected.pos : null;
-    const nextSource = selected ? selected.source : null;
-    const now = rawHit !== null;
-    if (now) {
-      const jump = reticleHit ? Math.hypot(
-        rawHit[0] - reticleHit[0],
-        rawHit[1] - reticleHit[1],
-        rawHit[2] - reticleHit[2]
-      ) : Infinity;
-      const resetSmoothing = !reticleHit || rawHitSource !== nextSource || jump > .15;
-      reticleHit = resetSmoothing
-        ? rawHit.slice()
-        : reticleHit.map((value, i) => value * .55 + rawHit[i] * .45);
-    } else {
-      reticleHit = null;
-    }
-    const sourceChanged = rawHitSource !== nextSource;
-    rawHitSource = nextSource;
-
-    if (now !== hasHit) {
-      hasHit = now;
-      ring.className = now ? '' : 'off';
-      placeBtn.classList.toggle('unavailable', !now || pts.length >= 2);
-      placeBtn.setAttribute('aria-disabled', String(!now || pts.length >= 2));
-      updateHint();
-    } else if (sourceChanged) {
-      updateHint();
-    }
-
-    if (pendingPos) {
-      const pos = pendingPos;
-      pendingPos = null;
-      if (pts.length < 2) {
-        const pt = { pos, anchor: null };
-        pts.push(pt);
-        if (typeof frame.createAnchor === 'function') {
-          frame.createAnchor(new XRRigidTransform({ x: pos[0], y: pos[1], z: pos[2] }), refSpace)
-            .then(anchor => { pt.anchor = anchor; })
-            .catch(error => console.warn('Anchor creation failed:', error));
-        }
-        placeBtn.classList.toggle('unavailable', pts.length >= 2 || !hasHit);
-        placeBtn.setAttribute('aria-disabled', String(pts.length >= 2 || !hasHit));
-        updateHint();
-      }
-    }
-
-    for (const pt of pts) {
-      if (pt.anchor && frame.trackedAnchors && frame.trackedAnchors.has(pt.anchor)) {
-        const anchorPose = frame.getPose(pt.anchor.anchorSpace, refSpace);
-        if (anchorPose) {
-          const p = anchorPose.transform.position;
-          pt.pos = [p.x, p.y, p.z];
-        }
-      }
-    }
-
-    const P = view.projectionMatrix, V = view.transform.inverse.matrix;
-    dots.forEach((dot, i) => {
-      const projected = pts[i] ? screen(pts[i].pos, P, V) : null;
-      if (projected) {
-        dot.style.display = 'block';
-        dot.style.transform = 'translate(' + projected[0] + 'px,' + projected[1] + 'px)';
-      } else {
-        dot.style.display = 'none';
-      }
-    });
-
-    if (pts.length === 2) {
-      show(dist(pts[0].pos, pts[1].pos));
-    } else if (pts.length === 1 && reticleHit) {
-      show(dist(pts[0].pos, reticleHit));
-    } else if (pts.length === 1) {
-      shown = '';
-      result.style.display = 'none';
-    }
-  }
-
-  // Use a differently named callback so the XRFrame parameter cannot shadow it.
-  function frameCallback(time, xrFrame) {
-    frame(time, xrFrame);
-  }
-
-  function screen(p, P, V) {
-    const x = p[0], y = p[1], z = p[2];
-    const vx = V[0]*x + V[4]*y + V[8]*z  + V[12];
-    const vy = V[1]*x + V[5]*y + V[9]*z  + V[13];
-    const vz = V[2]*x + V[6]*y + V[10]*z + V[14];
-    const w  = P[3]*vx + P[7]*vy + P[11]*vz + P[15];
-    if (w <= 0) return null;
-    const cx = P[0]*vx + P[4]*vy + P[8]*vz  + P[12];
-    const cy = P[1]*vx + P[5]*vy + P[9]*vz  + P[13];
-    return [Math.round((cx / w * .5 + .5) * innerWidth), Math.round((1 - (cy / w * .5 + .5)) * innerHeight)];
-  }
-
-  const dist = (p, q) => (Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]) * 100).toFixed(1) + ' cm';
-  let shown = '';
-  function show(text) {
-    if (text !== shown) {
-      shown = text;
-      result.style.display = 'block';
-      result.textContent = text;
-    }
-  }
-
-  function updateHint(message) {
-    if (message) {
-      hint.textContent = message;
-    } else if (pts.length >= 2) {
-      hint.textContent = 'Done. Tap Reset to measure again';
-    } else if (!hasHit) {
-      hint.textContent = depthAvailable
-        ? 'No depth at the ring. Move slowly and improve the lighting'
-        : 'Scan slowly. This device currently detects ' + (hitCapabilities.join(' and ') || 'large surfaces') + ' only';
-    } else if (pts.length === 0) {
-      hint.textContent = rawHitSource === 'depth'
-        ? 'Depth target found. Hold still, then place point A (approximate)'
-        : 'Stable surface found. Hold still, then place point A';
-    } else {
-      hint.textContent = rawHitSource === 'depth'
-        ? 'Depth target found. Hold still, then place point B (approximate)'
-        : 'Stable surface found. Hold still, then place point B';
-    }
-  }
-
-  function reset() {
-    pts.forEach(pt => {
-      try { if (pt.anchor) pt.anchor.delete(); } catch (e) {}
-    });
-    pts = [];
-    pendingPos = null;
-    shown = '';
-    result.style.display = 'none';
-    dots.forEach(dot => { dot.style.display = 'none'; });
-    placeBtn.classList.toggle('unavailable', !hasHit);
-    placeBtn.setAttribute('aria-disabled', String(!hasHit));
-    updateHint();
-  }
-
-  ['place', 'reset', 'exit'].forEach(id => $(id).addEventListener('beforexrselect', event => event.preventDefault()));
-  placeBtn.addEventListener('click', () => {
-    if (pts.length >= 2) return;
-    if (!rawHit) {
-      updateHint(depthAvailable
-        ? 'No depth at the ring. Aim at a well-lit target and move slowly'
-        : 'This phone cannot detect that target. Try a large, static, textured surface');
+  /* ---------- Camera ---------- */
+  async function startCamera() {
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      welcomeNote.textContent = 'Camera needs HTTPS (or localhost) and a supported browser.';
+      welcomeNote.className = 'error';
       return;
     }
-    // Save the same stabilized point shown by the live measurement.
-    pendingPos = (reticleHit || rawHit).slice();
-  });
-  $('reset').addEventListener('click', reset);
-  $('exit').addEventListener('click', () => session && session.end());
-  startBtn.addEventListener('click', start);
+    startBtn.disabled = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      video.srcObject = stream;
+      await video.play();
+      $('welcome').classList.remove('active');
+      $('camera').classList.add('active');
+      sizeCanvas();
+      running = true;
+      resetLock();
+      requestAnimationFrame(loop);
+    } catch (e) {
+      startBtn.disabled = false;
+      welcomeNote.className = 'error';
+      welcomeNote.textContent = e && e.name === 'NotAllowedError'
+        ? 'Camera permission was denied. Allow it in browser settings and retry.'
+        : 'Could not open the camera: ' + (e && e.message ? e.message : e);
+    }
+  }
 
-  check();
+  function sizeCanvas() {
+    const r = $('camera').getBoundingClientRect();
+    const k = 720 / Math.max(r.width, r.height);
+    view.width = Math.max(2, Math.round(r.width * k));
+    view.height = Math.max(2, Math.round(r.height * k));
+  }
+  addEventListener('resize', () => { if (running) { sizeCanvas(); resetLock(); } });
+
+  // Draw the video like CSS "object-fit: cover" so canvas coordinates match the screen.
+  function drawVideo() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return false;
+    const s = Math.max(view.width / vw, view.height / vh);
+    const dw = vw * s, dh = vh * s;
+    ctx.drawImage(video, (view.width - dw) / 2, (view.height - dh) / 2, dw, dh);
+    return true;
+  }
+
+  /* ---------- Reference box ---------- */
+  function getBox() {
+    const W = view.width, H = view.height, d = cardDims(), r = d.long / d.short;
+    let w, h;
+    if (H >= W) { w = W * .40; h = w * r; if (h > H * .62) { h = H * .62; w = h / r; } }
+    else { h = H * .50; w = h * r; if (w > W * .40) { w = W * .40; h = w / r; } }
+    const margin = W * .05;
+    const x = side === 'left' ? margin : W - w - margin;
+    const y = (H - h) / 2;
+    return { x, y, w, h };
+  }
+  const boxPoly = b => [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]];
+
+  /* ---------- Geometry: polygon IoU ---------- */
+  function signedArea(p) {
+    let a = 0;
+    for (let i = 0; i < p.length; i++) {
+      const q = p[(i + 1) % p.length];
+      a += p[i][0] * q[1] - q[0] * p[i][1];
+    }
+    return a / 2;
+  }
+  const ccw = p => (signedArea(p) < 0 ? p.slice().reverse() : p);
+  function clip(subject, clipper) {
+    let out = subject;
+    for (let i = 0; i < clipper.length && out.length; i++) {
+      const A = clipper[i], B = clipper[(i + 1) % clipper.length];
+      const inside = P => (B[0] - A[0]) * (P[1] - A[1]) - (B[1] - A[1]) * (P[0] - A[0]) >= 0;
+      const cross = (P, Q) => {
+        const x1 = P[0], y1 = P[1], x2 = Q[0], y2 = Q[1], x3 = A[0], y3 = A[1], x4 = B[0], y4 = B[1];
+        const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+        if (!den) return Q;
+        const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+        return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+      };
+      const input = out; out = [];
+      for (let j = 0; j < input.length; j++) {
+        const P = input[j], Q = input[(j + 1) % input.length];
+        const pi = inside(P), qi = inside(Q);
+        if (pi && qi) out.push(Q);
+        else if (pi && !qi) out.push(cross(P, Q));
+        else if (!pi && qi) { out.push(cross(P, Q)); out.push(Q); }
+      }
+    }
+    return out;
+  }
+  function iou(a, b) {
+    const A = ccw(a), B = ccw(b);
+    const inter = clip(A, B);
+    const ia = inter.length >= 3 ? Math.abs(signedArea(inter)) : 0;
+    const union = Math.abs(signedArea(A)) + Math.abs(signedArea(B)) - ia;
+    return union > 0 ? ia / union : 0;
+  }
+  function orderQuad(pts) {
+    const cx = pts.reduce((s, p) => s + p[0], 0) / 4, cy = pts.reduce((s, p) => s + p[1], 0) / 4;
+    return pts.slice().sort((p, q) => Math.atan2(p[1] - cy, p[0] - cx) - Math.atan2(q[1] - cy, q[0] - cx));
+  }
+
+  /* ---------- Card detection ---------- */
+  function detect(box) {
+    const pad = Math.max(box.w, box.h) * .3;
+    const rx = Math.max(0, Math.floor(box.x - pad)), ry = Math.max(0, Math.floor(box.y - pad));
+    const rw = Math.min(view.width - rx, Math.ceil(box.w + pad * 2)), rh = Math.min(view.height - ry, Math.ceil(box.h + pad * 2));
+    if (rw < 20 || rh < 20) return null;
+
+    const img = ctx.getImageData(rx, ry, rw, rh);
+    const src = cv.matFromImageData(img);
+    const gray = new cv.Mat(), blur = new cv.Mat(), edges = new cv.Mat(), kernel = cv.Mat.ones(3, 3, cv.CV_8U);
+    const contours = new cv.MatVector(), hier = new cv.Mat();
+    const bp = boxPoly(box), boxArea = box.w * box.h;
+    let best = null;
+
+    try {
+      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+      cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
+      cv.Canny(blur, edges, 40, 120);
+      cv.dilate(edges, edges, kernel);
+      cv.findContours(edges, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+      stats.contours = contours.size(); stats.quads = 0;
+
+      for (let i = 0; i < contours.size(); i++) {
+        const cnt = contours.get(i);
+        const area = cv.contourArea(cnt);
+        if (area > boxArea * .4 && area < boxArea * 2.2) {
+          const approx = new cv.Mat();
+          cv.approxPolyDP(cnt, approx, .02 * cv.arcLength(cnt, true), true);
+          if (approx.rows === 4 && cv.isContourConvex(approx)) {
+            stats.quads++;
+            const d = approx.data32S;
+            const quad = orderQuad([[d[0] + rx, d[1] + ry], [d[2] + rx, d[3] + ry], [d[4] + rx, d[5] + ry], [d[6] + rx, d[7] + ry]]);
+            const score = iou(quad, bp);
+            if (!best || score > best.score) best = { score, quad };
+          }
+          approx.delete();
+        }
+        cnt.delete();
+      }
+    } finally {
+      src.delete(); gray.delete(); blur.delete(); edges.delete(); kernel.delete(); contours.delete(); hier.delete();
+    }
+    return best;
+  }
+
+  function lockFrom(best) {
+    const q = best.quad, d = cardDims();
+    const e = i => Math.hypot(q[i][0] - q[(i + 1) % 4][0], q[i][1] - q[(i + 1) % 4][1]);
+    const p1 = (e(0) + e(2)) / 2, p2 = (e(1) + e(3)) / 2;
+    const pxLong = Math.max(p1, p2), pxShort = Math.min(p1, p2);
+    const pxPerCm = (pxLong / d.long + pxShort / d.short) / 2;
+    lockInfo = { pxPerCm, score: best.score, quad: q };
+    locked = true;
+    $('bigScale').textContent = pxPerCm.toFixed(1);
+    $('rowCm').textContent = pxPerCm.toFixed(1) + ' px';
+    $('rowCard').textContent = d.long + ' × ' + d.short + ' cm';
+    $('rowMatch').textContent = (best.score * 100).toFixed(1) + '%';
+    resultSheet.classList.add('open');
+    setStatus('Image captured', 'ok');
+    if (navigator.vibrate) navigator.vibrate(60);
+  }
+
+  /* ---------- UI helpers ---------- */
+  function setStatus(text, kind) {
+    statusPill.textContent = text;
+    statusPill.style.color = kind === 'ok' ? 'var(--accent)' : kind === 'warn' ? 'var(--warn)' : 'var(--text)';
+  }
+  function setMeter(pct) {
+    shownPct += (pct - shownPct) * .35;
+    const p = Math.max(0, Math.min(100, shownPct));
+    meterFill.style.width = p + '%';
+    meterFill.style.background = p >= cfg.threshold ? 'var(--accent)' : p >= 70 ? 'var(--warn)' : 'var(--bad)';
+    pctText.textContent = p.toFixed(0) + '%';
+  }
+  function resetLock() {
+    locked = false; frozen = false; stable = 0;
+    if (stream && video.paused) video.play().catch(() => {}); bestQuad = null; bestScore = 0; lockInfo = null; shownPct = 0;
+    $('shutterBtn').classList.remove('ready');
+    $('shutterBtn').style.display = '';
+    resultSheet.classList.remove('open');
+    setMeter(0);
+    setStatus('Place your card inside the box');
+  }
+
+  /* ---------- Overlay drawing ---------- */
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function drawOverlay(box, color) {
+    // Dim everything outside the box.
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,.38)';
+    ctx.beginPath(); ctx.rect(0, 0, view.width, view.height);
+    roundRect(box.x, box.y, box.w, box.h, 10);
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.setLineDash([10, 8]);
+    roundRect(box.x, box.y, box.w, box.h, 10); ctx.stroke();
+    ctx.setLineDash([]); ctx.lineWidth = 6; ctx.lineCap = 'round';
+    const L = Math.min(box.w, box.h) * .18;
+    [[box.x, box.y, 1, 1], [box.x + box.w, box.y, -1, 1], [box.x, box.y + box.h, 1, -1], [box.x + box.w, box.y + box.h, -1, -1]]
+      .forEach(([x, y, sx, sy]) => {
+        ctx.beginPath(); ctx.moveTo(x + sx * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * L); ctx.stroke();
+      });
+    ctx.restore();
+
+    const q = locked && lockInfo ? lockInfo.quad : bestQuad;
+    if (q) {
+      ctx.save();
+      ctx.strokeStyle = locked ? '#35e0a1' : 'rgba(255,255,255,.9)'; ctx.lineWidth = locked ? 4 : 2;
+      ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /* ---------- Main loop ---------- */
+  function loop() {
+    if (!running) return;
+    requestAnimationFrame(loop);
+    if (frozen) return;                 // keep the captured image on screen
+    if (!drawVideo()) return;
+    const box = getBox();
+
+    if (!locked && cvReady && (tick++ % 2 === 0)) {
+      let best = null;
+      try { best = detect(box); } catch (e) { reportError(e); }
+      if (best) {
+        lastGood = performance.now();
+        bestQuad = best.quad; bestScore = best.score;
+        const pct = best.score * 100;
+        setMeter(pct);
+        if (pct >= cfg.threshold) {
+          stable++;
+          setStatus('Hold still… ' + Math.min(stable, LOCK_FRAMES) + '/' + LOCK_FRAMES, 'ok');
+          if (cfg.auto && stable >= LOCK_FRAMES) lockFrom(best);
+        } else {
+          stable = 0;
+          setStatus(pct >= 70 ? 'Almost. Line up the card edges with the box' : 'Move the card into the box', 'warn');
+        }
+      } else {
+        stable = 0;
+        if (performance.now() - lastGood > 400) {
+          bestQuad = null; bestScore = 0;
+          setMeter(0);
+          setStatus('Place your card inside the box');
+        }
+      }
+    }
+
+    $('shutterBtn').classList.toggle('ready', !locked && !!bestQuad && bestScore * 100 >= 80);
+    $('shutterBtn').style.display = locked ? 'none' : '';
+    const color = locked ? '#35e0a1' : shownPct >= cfg.threshold ? '#35e0a1' : shownPct >= 70 ? '#ffb020' : '#ffffff';
+    drawOverlay(box, color);
+    if (locked) { frozen = true; video.pause(); }
+  }
+
+  /* ---------- Events ---------- */
+  function openSheet(sheet) { sheet.classList.add('open'); scrim.classList.add('show'); }
+  function closeSettings() { settingsSheet.classList.remove('open'); scrim.classList.remove('show'); }
+
+  startBtn.addEventListener('click', startCamera);
+  $('sideBtn').addEventListener('click', () => { side = side === 'left' ? 'right' : 'left'; resetLock(); });
+  $('shutterBtn').addEventListener('click', () => {
+    if (locked) return;
+    try {
+      if (!cvReady) return notify('Vision engine not loaded', 'OpenCV did not load, so the card cannot be detected. Check your internet connection and reload the page.', 'error');
+      if (!video.videoWidth) return notify('Camera has no picture', 'The camera is open but not sending video yet. Wait a second and tap again.');
+      if (!bestQuad) {
+        return notify('No card detected',
+          'Edges found: ' + stats.contours + '. Card-like 4-corner shapes of the right size: ' + stats.quads + '.\n' +
+          'Use a plain background, good light, hold the card flat inside the box, and avoid glare or a hand covering the edges.');
+      }
+      if (bestScore < .8) {
+        return notify('Card does not match the box',
+          'Match is ' + (bestScore * 100).toFixed(0) + '%. It must be at least 80%. Line the card edges up with the box and keep the card flat, not tilted.');
+      }
+      lockFrom({ score: bestScore, quad: bestQuad });
+    } catch (e) { reportError(e); }
+  });
+  $('resetBtn').addEventListener('click', resetLock);
+  $('againBtn').addEventListener('click', resetLock);
+  $('settingsBtn').addEventListener('click', () => openSheet(settingsSheet));
+  $('closeSettings').addEventListener('click', closeSettings);
+  scrim.addEventListener('click', closeSettings);
+
+  const sel = $('cardSel'), cw = $('cw'), ch = $('ch'), thr = $('thr');
+  function applySettings() {
+    cfg.mode = sel.value;
+    if (cfg.mode === 'std') { cfg.long = STD.long; cfg.short = STD.short; }
+    else {
+      const a = parseFloat(cw.value), b = parseFloat(ch.value);
+      if (a > 0 && b > 0) { cfg.long = a; cfg.short = b; }
+    }
+    cfg.threshold = parseInt(thr.value, 10);
+    cfg.auto = $('auto').checked;
+    $('thrText').textContent = cfg.threshold + '%';
+    $('customBox').classList.toggle('hidden', cfg.mode !== 'custom');
+    save();
+    if (running) resetLock();
+  }
+  [sel, cw, ch, thr, $('auto')].forEach(el => el.addEventListener('change', applySettings));
+  thr.addEventListener('input', () => { $('thrText').textContent = thr.value + '%'; });
+
+  $('auto').checked = cfg.auto; sel.value = cfg.mode; cw.value = cfg.long; ch.value = cfg.short; thr.value = cfg.threshold;
+  $('thrText').textContent = cfg.threshold + '%';
+  $('customBox').classList.toggle('hidden', cfg.mode !== 'custom');
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && stream) { running = false; }
+    else if (!document.hidden && stream && !running) { running = true; requestAnimationFrame(loop); }
+  });
 })();
 </script>
 </body>
