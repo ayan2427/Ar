@@ -45,7 +45,7 @@
   /* Camera */
   #camera { background: #000; }
   #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #video { display: none; }
+  #video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
   .top {
     position: absolute; left: 14px; right: 14px; top: calc(12px + var(--safe-top));
     display: grid; gap: 10px; pointer-events: none;
@@ -464,12 +464,28 @@
   }
 
   /* ---------- Main loop ---------- */
+  let noFrameSince = 0, noFrameWarned = false;
   function loop() {
     if (!running) return;
     requestAnimationFrame(loop);
+    try { step(); } catch (e) { reportError(e); }
+  }
+  function step() {
     if (frozen) return;                 // keep the captured image on screen
-    if (!drawVideo()) return;
     const box = getBox();
+    if (!drawVideo()) {
+      // Always draw the box, even before the camera delivers its first frame.
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, view.width, view.height);
+      drawOverlay(box, '#ffffff');
+      setStatus('Waiting for camera picture…');
+      noFrameSince = noFrameSince || performance.now();
+      if (!noFrameWarned && performance.now() - noFrameSince > 4000) {
+        noFrameWarned = true;
+        notify('Camera gives no picture', 'The camera opened but no video frames arrive. Close other apps using the camera, then reload the page.', 'error');
+      }
+      return;
+    }
+    noFrameSince = 0;
 
     if (!locked && cvReady && (tick++ % 2 === 0)) {
       let best = null;
